@@ -344,7 +344,7 @@ try {
 } finally {
     [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;process_id=$ProcessId;checks=@($checks);failure=$failure;
         physical_hardware_tested=$false;taskbar=$taskbar;taskbar_hit_window=$taskbarHitWindow;shell_activation_needed=$shellActivationNeeded;
-        tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows;desktop_trace=@($desktopTrace)} |
+        tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows;desktop_trace=$desktopTrace.ToArray()} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $OutputDir 'host-ui.json') -Encoding UTF8
 }
 if ($failure) { throw $failure }
