@@ -18,7 +18,7 @@ name = "traffic_monitor_battery_plugin"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-wireless-battery-core = { path = "crates/wireless-battery-core" }
+wireless_battery = { package = "wireless-battery-core", version = "0.1.0", path = "crates/wireless-battery-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
