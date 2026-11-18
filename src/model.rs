@@ -141,6 +141,10 @@ impl Model {
                 && !stale;
             let asleep = connected && reading.is_some_and(|reading| reading.status.asleep);
             let charging = connected && reading.is_some_and(|reading| reading.status.charging);
+            let waiting = reading.is_none() && self.revision == 0 && self.error.is_empty();
+            let level = reading
+                .map(|reading| reading.status.level_text.trim())
+                .filter(|level| !level.is_empty());
             let percent = reading
                 .and_then(|reading| reading.status.percent)
                 .filter(|_| connected && !asleep);
@@ -162,10 +166,20 @@ impl Model {
             }
             let value = if stale {
                 "Stale".into()
+            } else if waiting {
+                "Wait".into()
             } else if !connected {
                 "Offline".into()
             } else if asleep {
                 "Sleep".into()
+            } else if let Some(level) = level {
+                // XInput and some HID devices expose tiers, not exact percentages.
+                // Their mapped percentage can still drive the host's usage bar.
+                if charging {
+                    format!("{level} +")
+                } else {
+                    level.to_owned()
+                }
             } else if let Some(percent) = percent {
                 if charging {
                     format!("{percent}% +")
@@ -177,28 +191,39 @@ impl Model {
             };
             let status = if stale {
                 "Stale reading"
+            } else if waiting {
+                "Waiting for the first device scan"
             } else if !connected {
                 "Disconnected"
             } else if asleep {
                 "Sleeping"
             } else if charging {
                 "Charging"
-            } else if percent.is_none() {
+            } else if percent.is_none() && level.is_none() {
                 "Battery level unknown"
             } else {
                 "Connected"
             };
-            let last_known = reading
-                .and_then(|reading| reading.status.percent)
-                .filter(|_| !connected || asleep)
-                .map_or_else(String::new, |percent| format!("; last known {percent}%"));
-            let protocol_detail = reading.map_or_else(String::new, |reading| {
-                let text = reading.status.detail.trim();
-                if text.is_empty() {
-                    String::new()
+            let last_known = if !connected || asleep {
+                if let Some(level) = level {
+                    format!("; last known {level}")
                 } else {
-                    format!("; {text}")
+                    reading
+                        .and_then(|reading| reading.status.percent)
+                        .map_or_else(String::new, |percent| format!("; last known {percent}%"))
                 }
+            } else {
+                String::new()
+            };
+            let protocol_detail = reading.map_or_else(String::new, |reading| {
+                let mut text = String::new();
+                for detail in [&reading.status.via, &reading.status.detail] {
+                    if !detail.trim().is_empty() {
+                        text.push_str("; ");
+                        text.push_str(detail.trim());
+                    }
+                }
+                text
             });
             SlotView {
                 name: format!("Battery {:02} · {}", index + 1, binding.name),
@@ -230,7 +255,9 @@ impl Model {
         }
         if !slots.iter().any(|slot| slot.flags & ASSIGNED != 0) {
             lines.push(
-                if self.revision == 0 {
+                if !self.error.is_empty() {
+                    "Device scan unavailable"
+                } else if self.revision == 0 {
                     "Waiting for the first device scan"
                 } else {
                     "No supported wireless devices detected"
@@ -364,6 +391,43 @@ mod tests {
         assert_eq!(slots[0].value, "Stale");
         assert_eq!(slots[0].flags & CONNECTED, 0);
         assert!(model.tooltip(&slots).contains("HID enumeration failed"));
+    }
+
+    #[test]
+    fn coarse_battery_tiers_are_not_presented_as_exact_percentages() {
+        let mut model = Model::new(&Config::default());
+        let mut controller = device("xinput:0:0", Some(60));
+        controller.kind = DeviceKind::Gamepad;
+        controller.level_text = "Medium".into();
+        controller.via = "Xbox Wireless".into();
+        model.update(vec![controller], 0);
+        let slots = model.slots(0, 60);
+        assert_eq!(slots[0].value, "Medium");
+        assert_eq!(slots[0].percent, Some(60));
+        assert!(model.tooltip(&slots).contains("Xbox Wireless"));
+        assert!(!model.tooltip(&slots).contains("60%"));
+        model.update(Vec::new(), 1);
+        let offline = model.slots(1, 60);
+        assert!(offline[0].detail.contains("last known Medium"));
+        assert!(offline[0].percent.is_none());
+    }
+
+    #[test]
+    fn saved_bindings_wait_for_measurement_and_failures_are_not_empty_successes() {
+        let mut config = Config::default();
+        config.bindings[0] = Some(Binding {
+            key: "saved".into(),
+            name: "Saved mouse".into(),
+            label: "Mouse".into(),
+            kind: DeviceKind::Mouse,
+        });
+        let model = Model::new(&config);
+        assert_eq!(model.slots(0, 60)[0].value, "Wait");
+        let mut failed = Model::new(&Config::default());
+        failed.fail("HID enumeration failed");
+        let tooltip = failed.tooltip(&failed.slots(0, 60));
+        assert!(tooltip.contains("Device scan unavailable"));
+        assert!(!tooltip.contains("No supported wireless devices detected"));
     }
 
     #[test]
