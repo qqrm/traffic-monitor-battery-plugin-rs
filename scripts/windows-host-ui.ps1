@@ -20,7 +20,8 @@ public static class TrafficNative {
     public delegate bool EnumProc(IntPtr hwnd, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
-    public class Window { public long Handle,Parent; public string Class,Title; public bool Visible; public int Left,Top,Right,Bottom; }
+    public class Window { public long Handle,Parent,ActualParent,Style,ExStyle; public string Class,Title; public bool Visible; public int Left,Top,Right,Bottom,Cloaked,LayeredAlpha; }
+    public class DesktopState { public int SessionId,InputOpenError,ThreadReceivesInput,InputReceivesInput; public uint ThreadId,HostThreadId; public string WindowStation,ThreadDesktop,InputDesktop,HostDesktop; }
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr data);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
@@ -30,25 +31,59 @@ public static class TrafficNative {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr window, out uint color, out byte alpha, out uint flags);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out int value, int size);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("user32.dll")] static extern IntPtr GetProcessWindowStation();
+    [DllImport("user32.dll", SetLastError=true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll", EntryPoint="GetUserObjectInformationW", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool UserObjectName(IntPtr handle, int index, StringBuilder value, uint size, out uint needed);
+    [DllImport("user32.dll", EntryPoint="GetUserObjectInformationW", SetLastError=true)] static extern bool UserObjectInput(IntPtr handle, int index, out int value, uint size, out uint needed);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr w, IntPtr l);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true, SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true, CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr SendMessageText(IntPtr window, uint message, UIntPtr w, StringBuilder text, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point position);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string title);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     public static IntPtr WindowAt(int x,int y) { return WindowFromPoint(new Point {X=x,Y=y}); }
-    static void Add(List<Window> result, HashSet<IntPtr> seen, IntPtr w, int pid) {
-        uint owner; GetWindowThreadProcessId(w,out owner);
-        if(owner != pid || !seen.Add(w)) return;
+    static string ObjectName(IntPtr handle) {
+        if(handle==IntPtr.Zero) return "<unavailable>";
+        var name=new StringBuilder(512); uint needed;
+        return UserObjectName(handle,2,name,(uint)name.Capacity*2,out needed) ? name.ToString() : "<error:"+Marshal.GetLastWin32Error()+">";
+    }
+    static int ReceivesInput(IntPtr desktop) { uint needed; int value; return desktop!=IntPtr.Zero && UserObjectInput(desktop,6,out value,4,out needed) ? value : -1; }
+    public static DesktopState Desktop(IntPtr host) {
+        uint tid=GetCurrentThreadId(),pid; uint hostTid=GetWindowThreadProcessId(host,out pid);
+        IntPtr thread=GetThreadDesktop(tid),input=OpenInputDesktop(0,false,1);
+        int error=input==IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+        try { return new DesktopState { SessionId=System.Diagnostics.Process.GetCurrentProcess().SessionId,ThreadId=tid,HostThreadId=hostTid,
+            WindowStation=ObjectName(GetProcessWindowStation()),ThreadDesktop=ObjectName(thread),InputDesktop=ObjectName(input),
+            HostDesktop=ObjectName(GetThreadDesktop(hostTid)),InputOpenError=error,ThreadReceivesInput=ReceivesInput(thread),InputReceivesInput=ReceivesInput(input) }; }
+        finally { if(input!=IntPtr.Zero) CloseDesktop(input); }
+    }
+    public static Window Describe(IntPtr w) {
         var className = new StringBuilder(256); GetClassName(w,className,className.Capacity);
         var title = new StringBuilder(8192); GetWindowText(w,title,title.Capacity);
         Rect bounds; GetWindowRect(w,out bounds);
-        result.Add(new Window { Handle=w.ToInt64(),Parent=GetParent(w).ToInt64(),Class=className.ToString(),Title=title.ToString(),Visible=IsWindowVisible(w),Left=bounds.Left,Top=bounds.Top,Right=bounds.Right,Bottom=bounds.Bottom });
+        int cloak; if(DwmGetWindowAttribute(w,14,out cloak,4)!=0) cloak=-1;
+        uint color,flags; byte alpha; int layeredAlpha = GetLayeredWindowAttributes(w,out color,out alpha,out flags) ? alpha : -1;
+        return new Window { Handle=w.ToInt64(),Parent=GetParent(w).ToInt64(),ActualParent=GetAncestor(w,1).ToInt64(),
+            Class=className.ToString(),Title=title.ToString(),Visible=IsWindowVisible(w),Left=bounds.Left,Top=bounds.Top,Right=bounds.Right,Bottom=bounds.Bottom,
+            Style=GetWindowLongPtr(w,-16).ToInt64(),ExStyle=GetWindowLongPtr(w,-20).ToInt64(),Cloaked=cloak,LayeredAlpha=layeredAlpha };
+    }
+    static void Add(List<Window> result, HashSet<IntPtr> seen, IntPtr w, int pid) {
+        uint owner; GetWindowThreadProcessId(w,out owner);
+        if(owner != pid || !seen.Add(w)) return;
+        result.Add(Describe(w));
     }
     public static Window[] Windows(int pid) {
         var result = new List<Window>(); var seen = new HashSet<IntPtr>();
@@ -78,12 +113,27 @@ $realTooltipText = ''
 $hostUiText = ''
 $optionsText = ''
 $taskbar = $null
+$main = [IntPtr]::Zero
 $taskbarHitWindow = 0
 $shellActivationNeeded = $false
+$desktopTrace = New-Object 'System.Collections.Generic.List[object]'
 
 function Require([bool]$Condition, [string]$Description) {
     if (-not $Condition) { throw "Failed: $Description" }
     $checks.Add($Description)
+}
+function Trace-Desktop([string]$Phase) {
+    $position = New-Object TrafficNative+Point
+    $read = [TrafficNative]::GetCursorPos([ref]$position)
+    $desktopTrace.Add([ordered]@{phase=$Phase;cursor_read=$read;cursor_x=$position.X;cursor_y=$position.Y;
+        desktop=[TrafficNative]::Desktop($main);foreground=[TrafficNative]::Describe([TrafficNative]::GetForegroundWindow());windows=@([TrafficNative]::Windows($ProcessId))})
+}
+function Move-Pointer([int]$X,[int]$Y,[string]$Phase) {
+    $moved = [TrafficNative]::SetCursorPos($X,$Y)
+    $position = New-Object TrafficNative+Point
+    $read = [TrafficNative]::GetCursorPos([ref]$position)
+    $desktopTrace.Add([ordered]@{phase=$Phase;set_cursor_succeeded=$moved;cursor_read=$read;requested_x=$X;requested_y=$Y;cursor_x=$position.X;cursor_y=$position.Y})
+    if (-not $moved -or -not $read -or $position.X -ne $X -or $position.Y -ne $Y) { throw "Could not move the real input pointer for $Phase" }
 }
 function Wait-Condition([scriptblock]$Condition, [string]$Description, [int]$TimeoutMs = 20000) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -153,12 +203,37 @@ function Expose-Taskbar {
     } 'TrafficMonitor taskbar panel is actually exposed to mouse input' 30000
     $checks.Add('screen hit-testing reaches the real TrafficMonitor panel, not an occluding shell window')
 }
+function Open-Manager([IntPtr]$Main) {
+    [TrafficNative]::PostMessage($Main,0x111,[UIntPtr]32886,[IntPtr]::Zero) | Out-Null
+    Wait-Condition { (Find-Window 'Plug-in Manage').Count -eq 1 } 'TrafficMonitor plugin manager'
+    $managerWindow = [IntPtr](Find-Window 'Plug-in Manage')[0].Handle
+    $script:hostUiText = Ui-Text $managerWindow.ToInt64()
+    Require ($script:hostUiText -match 'Wireless Battery' -and $script:hostUiText -match 'Load succeed') 'TrafficMonitor plugin manager independently reports successful plugin load'
+    Dump-Ui $managerWindow.ToInt64() 'plugin-manager-uia.json'
+    Screenshot 'trafficmonitor-plugin-manager.png'
+    Trace-Desktop 'plugin manager opened'
+    $list = Ui-Element ([TrafficNative]::GetDlgItem($managerWindow,1017).ToInt64())
+    $row = $list.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,$DllName)))
+    if ($null -eq $row) { throw 'Installed plugin row not found in the real host manager' }
+    $rect = $row.Current.BoundingRectangle
+    Require ($rect.Width -gt 0 -and $rect.Height -gt 0) 'plugin row is visible and selectable'
+    [TrafficNative]::SetForegroundWindow($managerWindow) | Out-Null
+    $x = [int]($rect.Left + [Math]::Min(20,$rect.Width/2))
+    $y = [int]($rect.Top+$rect.Height/2)
+    Move-Pointer $x $y 'select plugin manager row'
+    [TrafficNative]::Click($x,$y)
+    Wait-Condition { [TrafficNative]::IsWindowEnabled([TrafficNative]::GetDlgItem($managerWindow,1139)) } 'plugin options become available after selecting the plugin'
+    return $managerWindow
+}
 function Hover-Taskbar {
     # The fallback can raise the panel under a stationary pointer. Leave and enter
     # it so the host's ordinary WM_MOUSEMOVE tooltip relay receives a real event.
-    [TrafficNative]::SetCursorPos(20,20) | Out-Null
+    Expose-Taskbar
+    Move-Pointer 20 20 'leave taskbar before preview hover'
     Start-Sleep -Milliseconds 300
-    [TrafficNative]::SetCursorPos(($taskbar.Left + 4),($taskbar.Top + 4)) | Out-Null
+    Move-Pointer ($taskbar.Left+4) ($taskbar.Top+4) 'enter taskbar for preview tooltip'
+    Trace-Desktop 'preview hover begins'
     Wait-Condition {
         $tips = @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Visible -and $_.Class -eq 'tooltips_class32' })
         foreach ($tip in $tips) {
@@ -170,9 +245,10 @@ function Hover-Taskbar {
 }
 function Hover-RealTaskbar {
     Expose-Taskbar
-    [TrafficNative]::SetCursorPos(20,20) | Out-Null
+    Move-Pointer 20 20 'leave taskbar before real-mode hover'
     Start-Sleep -Milliseconds 300
-    [TrafficNative]::SetCursorPos(($taskbar.Left + 4),($taskbar.Top + 4)) | Out-Null
+    Move-Pointer ($taskbar.Left+4) ($taskbar.Top+4) 'enter taskbar for real-mode tooltip'
+    Trace-Desktop 'real-mode hover begins'
     Wait-Condition {
         $tips = @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Visible -and $_.Class -eq 'tooltips_class32' })
         foreach ($tip in $tips) {
@@ -195,30 +271,11 @@ try {
     Require (@([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Class -like 'WirelessBatteryRust*' }).Count -eq 0) 'no standalone battery overlay window exists inside the host'
     Expose-Taskbar
     Start-Sleep -Milliseconds 1200
-    Hover-Taskbar
-    Require ($tooltipText -match '12%' -and $tooltipText -match '38%' -and $tooltipText -match '72%') 'real host tooltip obtains all preview battery values from loaded DLL'
-    Screenshot 'trafficmonitor-with-batteries.png'
-    $taskbar = (Find-Window 'TrafficMonitorTaskbarWindow')[0]
-    Screenshot 'taskbar-batteries.png' $taskbar
-    [TrafficNative]::SetCursorPos(20,20) | Out-Null
-
-    [TrafficNative]::PostMessage($main,0x111,[UIntPtr]32886,[IntPtr]::Zero) | Out-Null
-    Wait-Condition { (Find-Window 'Plug-in Manage').Count -eq 1 } 'TrafficMonitor plugin manager'
-    $manager = [IntPtr](Find-Window 'Plug-in Manage')[0].Handle
-    $hostUiText = Ui-Text $manager.ToInt64()
-    Require ($hostUiText -match 'Wireless Battery' -and $hostUiText -match 'Load succeed') 'TrafficMonitor plugin manager independently reports successful plugin load'
-    Dump-Ui $manager.ToInt64() 'plugin-manager-uia.json'
-    Screenshot 'trafficmonitor-plugin-manager.png'
-
-    $list = Ui-Element ([TrafficNative]::GetDlgItem($manager,1017).ToInt64())
-    $row = $list.FindFirst([Windows.Automation.TreeScope]::Descendants,
-        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,$DllName)))
-    if ($null -eq $row) { throw 'Installed plugin row not found in the real host manager' }
-    $rect = $row.Current.BoundingRectangle
-    Require ($rect.Width -gt 0 -and $rect.Height -gt 0) 'plugin row is visible and selectable'
-    [TrafficNative]::SetForegroundWindow($manager) | Out-Null
-    [TrafficNative]::Click([int]($rect.Left + [Math]::Min(20,$rect.Width/2)),[int]($rect.Top+$rect.Height/2))
-    Wait-Condition { [TrafficNative]::IsWindowEnabled([TrafficNative]::GetDlgItem($manager,1139)) } 'plugin options become available after selecting the plugin'
+    Trace-Desktop 'before opening plugin manager'
+    Screenshot 'host-before-manager.png'
+    # Exercise the host-owned dialogs first, so a later tooltip failure retains
+    # independent evidence of the plugin load and its real settings interface.
+    $manager = Open-Manager $main
     $options = Open-Options $manager
     Require ([TrafficNative]::Responsive($options)) 'native plugin settings are responsive inside TrafficMonitor'
     Require ([TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1002)) -eq '60') 'poll interval was loaded into the native settings control'
@@ -229,6 +286,7 @@ try {
     } 'native readings list displays the current battery readings'
     Dump-Ui $options.ToInt64() 'plugin-settings-uia.json'
     Screenshot 'trafficmonitor-plugin-settings.png'
+    Trace-Desktop 'plugin settings opened'
     Press-Button $options 1001
     Wait-Condition { [TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1006)) -match 'Refresh requested' } 'native settings handled the refresh button'
     Require ([TrafficNative]::Responsive($options)) 'refresh button does not block the settings dialog'
@@ -251,6 +309,19 @@ try {
     $checks.Add('native settings OK saves the user change')
     $options = Open-Options $manager
     Require ([TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1002)) -eq '45') 'saved settings survive reopening the host-owned options dialog'
+    Press-Button $options 2
+    Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'reopened settings dialog closes before tooltip inspection'
+    Press-Button $manager 2
+    Wait-Condition { -not [TrafficNative]::IsWindow($manager) } 'host plugin manager closes before tooltip inspection'
+    Trace-Desktop 'after closing plugin manager'
+    Hover-Taskbar
+    Require ($tooltipText -match '12%' -and $tooltipText -match '38%' -and $tooltipText -match '72%') 'real host tooltip obtains all preview battery values from loaded DLL'
+    Screenshot 'trafficmonitor-with-batteries.png'
+    $taskbar = (Find-Window 'TrafficMonitorTaskbarWindow')[0]
+    Screenshot 'taskbar-batteries.png' $taskbar
+
+    $manager = Open-Manager $main
+    $options = Open-Options $manager
     Press-Button $options 1003
     Wait-Condition { [TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 0 } 'native settings handled the preview checkbox click'
     Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 0) 'preview mode can be disabled through the native settings control'
@@ -268,11 +339,12 @@ try {
 } catch {
     $failure = $_.Exception.ToString()
     try { Screenshot 'host-ui-failure.png' } catch { Write-Warning $_ }
+    try { Trace-Desktop 'UI acceptance failure' } catch { Write-Warning $_ }
     try { $lastWindows = @([TrafficNative]::Windows($ProcessId)) } catch { Write-Warning $_ }
 } finally {
     [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;process_id=$ProcessId;checks=@($checks);failure=$failure;
         physical_hardware_tested=$false;taskbar=$taskbar;taskbar_hit_window=$taskbarHitWindow;shell_activation_needed=$shellActivationNeeded;
-        tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows} |
+        tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows;desktop_trace=@($desktopTrace)} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $OutputDir 'host-ui.json') -Encoding UTF8
 }
 if ($failure) { throw $failure }
