@@ -33,6 +33,8 @@ $hostUrl = 'https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.
 $hostProcess = $null
 $hostDirectory = $null
 $configPath = $null
+$hostExitCode = $null
+$baselineExitCode = $null
 
 Add-Type -TypeDefinition @'
 using System;
@@ -45,6 +47,8 @@ public static class TrafficSmoke {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr w, IntPtr l);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
+    public static bool Responsive(IntPtr window) { UIntPtr result; return SendMessageTimeout(window,0,UIntPtr.Zero,IntPtr.Zero,2,2000,out result)!=IntPtr.Zero; }
     public static IntPtr MainWindow(int pid) {
         IntPtr result = IntPtr.Zero;
         EnumWindows((w,d) => {
@@ -226,11 +230,37 @@ font_size=10
     Require (@(Get-Process -Name wireless-battery -ErrorAction SilentlyContinue).Count -eq 0) 'plugin integration never starts the standalone application'
     $main = [TrafficSmoke]::MainWindow($hostProcess.Id)
     Require ($main -ne [IntPtr]::Zero) 'official host remains running after plugin interaction'
-    [TrafficSmoke]::PostMessage($main,0x111,[UIntPtr]0xE141,[IntPtr]::Zero) | Out-Null
-    Wait-Success $hostProcess 'graceful TrafficMonitor exit with active plugin worker' 15000
-    $checks.Add('host exits cleanly with the plugin worker active')
+    Require ([TrafficSmoke]::PostMessage($main,0x111,[UIntPtr]0xE141,[IntPtr]::Zero)) 'the ordinary TrafficMonitor Exit command is delivered'
+    Require ($hostProcess.WaitForExit(15000)) 'TrafficMonitor exits promptly with the plugin worker active'
+    $hostExitCode = $hostProcess.ExitCode
     $persisted = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
     Require ($persisted.poll_interval_secs -eq 45 -and -not $persisted.preview) 'user settings and real mode persist after TrafficMonitor exits'
+
+    # Do not interpret a GUI/MFC dialog result as a console exit convention.
+    # Demonstrate the pinned host's own result with the same Exit command, in a
+    # separate copy containing no plugins. Never accept arbitrary nonzero codes.
+    $baselineDirectory = Join-Path $runRoot 'unmodified host exit baseline'
+    New-Item -ItemType Directory -Path $baselineDirectory | Out-Null
+    foreach ($entry in Get-ChildItem -LiteralPath $hostDirectory -Force) {
+        if ($entry.Name -ne 'plugins') { Copy-Item -LiteralPath $entry.FullName -Destination $baselineDirectory -Recurse }
+    }
+    $baselineExe = Join-Path $baselineDirectory ([IO.Path]::GetFileName($hostExe))
+    Require ((Get-FileHash -LiteralPath $baselineExe -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $hostExe -Algorithm SHA256).Hash) 'shutdown control uses the byte-identical official host executable'
+    $baseline = Start-Owned -Program $baselineExe -Arguments @() -WorkingDirectory $baselineDirectory
+    Wait-Condition {
+        if ($baseline.HasExited) { throw "Unmodified host exited before its shutdown control: $($baseline.ExitCode)" }
+        $window = [TrafficSmoke]::MainWindow($baseline.Id)
+        return $window -ne [IntPtr]::Zero -and [TrafficSmoke]::Responsive($window)
+    } 'unmodified host initializes its own responsive main window'
+    Start-Sleep -Milliseconds 1200
+    $baseline.Refresh()
+    Require (@($baseline.Modules | Where-Object { [IO.Path]::GetFileName($_.FileName) -eq [IO.Path]::GetFileName($Dll) }).Count -eq 0) 'shutdown control runs without the battery plugin DLL'
+    $baselineMain = [TrafficSmoke]::MainWindow($baseline.Id)
+    Require ($baselineMain -ne [IntPtr]::Zero -and [TrafficSmoke]::PostMessage($baselineMain,0x111,[UIntPtr]0xE141,[IntPtr]::Zero)) 'the same ordinary Exit command is delivered to the unmodified host'
+    Require ($baseline.WaitForExit(15000)) 'unmodified host exits promptly through its ordinary Exit command'
+    $baselineExitCode = $baseline.ExitCode
+    Require ($baselineExitCode -in @(0,2)) 'unmodified host shutdown returns a bounded normal dialog result'
+    Require ($hostExitCode -eq $baselineExitCode) 'plugin host shutdown matches the demonstrated unmodified host exit code'
 } catch {
     $failure = $_.Exception.ToString()
 } finally {
@@ -249,7 +279,7 @@ font_size=10
     if ($configPath -and (Test-Path -LiteralPath $configPath)) { Copy-Item -LiteralPath $configPath -Destination (Join-Path $OutputDir 'host-plugin-settings.json') }
     if ($hostDirectory -and (Test-Path -LiteralPath (Join-Path $hostDirectory 'config.ini'))) { Copy-Item -LiteralPath (Join-Path $hostDirectory 'config.ini') -Destination (Join-Path $OutputDir 'host-config.ini') }
     [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;dll_sha256=(Get-FileHash -LiteralPath $Dll -Algorithm SHA256).Hash.ToLowerInvariant();
-        host_version='1.86';host_archive_url=$hostUrl;host_archive_sha256=$hostHash;host_module=$loadedModule;physical_hardware_tested=$false;
+        host_version='1.86';host_archive_url=$hostUrl;host_archive_sha256=$hostHash;host_module=$loadedModule;host_exit_code=$hostExitCode;baseline_exit_code=$baselineExitCode;physical_hardware_tested=$false;
         checks=@($checks);harness=@($harnessReports);host_ui=$hostUi;failure=$failure} |
         ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $OutputDir 'acceptance.json') -Encoding utf8NoBOM
     try { Remove-Item -LiteralPath $runRoot -Recurse -Force } catch { Write-Warning "Could not remove the isolated host test directory: $_" }

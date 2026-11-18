@@ -38,7 +38,11 @@ responsive TrafficMonitor taskbar panel, its battery tooltip, the plugin setting
 dialog, Refresh, Cancel, Save, reopening saved settings, and switching from explicit
 preview to real enumeration. The probe checks that no old `WirelessBatteryRust*`
 overlay or standalone `wireless-battery` process appears. TrafficMonitor must exit
-cleanly while the plugin worker is active.
+promptly through its ordinary Exit command while the plugin worker is active. Its
+exit code must match a second, byte-identical official host instance without any
+plugins, and the result must be `0` or the MFC dialog cancel result `2`. Harness and
+UI-probe processes must still return `0`. The isolated control copy preserves the
+tested host's settings and evidence.
 
 Packaging acceptance reruns this suite against the DLL extracted from the release ZIP.
 A successful build or a harness-only result is not sufficient to pass host integration.
@@ -51,6 +55,7 @@ Each invocation writes `acceptance.json` with:
 - SHA-256 of the DLL actually supplied to the test;
 - pinned host release URL and archive hash;
 - Windows module path and base address observed in the real host;
+- shutdown exit codes for both the plugin host and the unmodified control host;
 - individual harness and UI checks, plus a non-null failure on any error;
 - `physical_hardware_tested: false`.
 
