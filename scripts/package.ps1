@@ -29,7 +29,9 @@ if ($evidence.source_sha -ne $sourceSha -or $evidence.dll_sha256 -ne $dllHash -o
 $dist = Join-Path $root 'dist'
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('traffic-plugin-package-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $temporary 'stage'
-New-Item -ItemType Directory -Force $dist, $stage, (Join-Path $stage 'plugins') | Out-Null
+$documentationPath = 'plugins/traffic-monitor-battery'
+$documentation = Join-Path $stage $documentationPath
+New-Item -ItemType Directory -Force $dist, $stage, $documentation | Out-Null
 function Get-Verified([string]$Url, [string]$Destination, [string]$Sha256) {
     Invoke-WebRequest -Uri $Url -OutFile $Destination
     $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -40,16 +42,16 @@ try {
     foreach ($name in 'LICENSE','README.md','THIRD_PARTY_NOTICES.md','THIRD_PARTY_RUST_LICENSES.txt') {
         $path = Join-Path $root $name
         if (-not (Test-Path -LiteralPath $path)) { throw "Required distribution notice missing: $name" }
-        Copy-Item -LiteralPath $path -Destination (Join-Path $stage $name)
+        Copy-Item -LiteralPath $path -Destination (Join-Path $documentation $name)
     }
-    Copy-Item -LiteralPath (Join-Path $root 'LICENSES') -Destination (Join-Path $stage 'LICENSES') -Recurse
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSES') -Destination (Join-Path $documentation 'LICENSES') -Recurse
     $hscVersion = '4.3.0'
     $hscExeHash = 'e371da043710ddb8fc70af77f2ccad1cd03f8c6f49ba423e08764ad7a94a3c40'
     $hscSourceHash = '918dcacf8aef347744b36b2d259d76880fa64b3869f0f8ef26b6576b873d28a7'
     $hscSourceName = "headsetcontrol-$hscVersion.tar.gz"
     Get-Verified "https://github.com/Sapd/HeadsetControl/releases/download/$hscVersion/headsetcontrol-windows-x86_64.exe" (Join-Path $stage 'headsetcontrol.exe') $hscExeHash
     Get-Verified "https://github.com/Sapd/HeadsetControl/releases/download/$hscVersion/$hscSourceName" (Join-Path $dist $hscSourceName) $hscSourceHash
-    Copy-Item -LiteralPath (Join-Path $dist $hscSourceName) -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $dist $hscSourceName) -Destination $documentation
 
     [ordered]@{
         schema = 1
@@ -62,7 +64,7 @@ try {
         trafficmonitor = '1.86 x64'
         physical_hardware_tested = $false
         headsetcontrol = @{ version=$hscVersion; sha256=$hscExeHash; source_sha256=$hscSourceHash }
-    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'BUILD_INFO.json') -Encoding utf8NoBOM
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $documentation 'BUILD_INFO.json') -Encoding utf8NoBOM
 
     $sourceArchive = Join-Path $dist "traffic-monitor-battery-$version-source.zip"
     & git -C $root archive --format=zip -o $sourceArchive HEAD
@@ -70,6 +72,13 @@ try {
     $portable = Join-Path $dist "traffic-monitor-battery-$version-windows-x86_64.zip"
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portable -Force
     Copy-Item -LiteralPath $evidencePath -Destination (Join-Path $dist 'host-acceptance.json')
+    foreach ($name in 'trafficmonitor-with-batteries.png','trafficmonitor-plugin-settings.png') {
+        $screenshot = Join-Path $EvidenceDir $name
+        if (-not (Test-Path -LiteralPath $screenshot -PathType Leaf) -or (Get-Item -LiteralPath $screenshot).Length -eq 0) {
+            throw "Native UI evidence missing: $name"
+        }
+        Copy-Item -LiteralPath $screenshot -Destination (Join-Path $dist $name)
+    }
 
     if ($VerifyPackage) {
         $installed = Join-Path $temporary 'extracted package with spaces'
@@ -78,8 +87,13 @@ try {
         if ((Get-FileHash -LiteralPath $installedDll -Algorithm SHA256).Hash.ToLowerInvariant() -ne $dllHash) {
             throw 'Package changed DLL bytes'
         }
-        foreach ($file in 'headsetcontrol.exe','LICENSE','README.md','THIRD_PARTY_NOTICES.md','THIRD_PARTY_RUST_LICENSES.txt','LICENSES/TrafficMonitorPlugins-MIT.txt','BUILD_INFO.json',$hscSourceName) {
-            if (-not (Test-Path -LiteralPath (Join-Path $installed $file))) { throw "Extracted package file missing: $file" }
+        if (-not (Test-Path -LiteralPath (Join-Path $installed 'headsetcontrol.exe'))) { throw 'Extracted HeadsetControl helper missing' }
+        $installedDocumentation = Join-Path $installed $documentationPath
+        foreach ($file in 'LICENSE','README.md','THIRD_PARTY_NOTICES.md','THIRD_PARTY_RUST_LICENSES.txt','LICENSES/TrafficMonitorPlugins-MIT.txt','BUILD_INFO.json',$hscSourceName) {
+            if (-not (Test-Path -LiteralPath (Join-Path $installedDocumentation $file))) { throw "Extracted plugin document missing: $file" }
+        }
+        if (@(Get-ChildItem -LiteralPath $installed -File | Where-Object Name -ne 'headsetcontrol.exe').Count -ne 0) {
+            throw 'Plugin package must not place documents or licenses at the host root'
         }
         $packageEvidence = Join-Path $root 'artifacts/package'
         & (Join-Path $PSScriptRoot 'windows-plugin-smoke.ps1') -Dll $installedDll -OutputDir $packageEvidence

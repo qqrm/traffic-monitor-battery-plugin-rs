@@ -61,8 +61,11 @@ validation.
 
 ## Distribution boundary
 
-The release ZIP contains the plugin DLL under `plugins`, notices, build identity
-and the optional pinned HeadsetControl helper beside the host executable. The
-TrafficMonitor executable is obtained separately by the user. CI downloads an
-official host archive with an explicit SHA-256 pin for integration tests; the host
-is not redistributed in plugin releases.
+The release ZIP contains the plugin DLL directly under `plugins`. Its documents,
+licenses, notices, build identity and bundled HeadsetControl source archive are
+namespaced under `plugins/traffic-monitor-battery`, preserving the host's own
+documents during extraction. The optional pinned HeadsetControl executable sits
+beside the host executable, where the device engine looks for it. The TrafficMonitor
+executable is obtained separately by the user. CI downloads an official host archive
+with an explicit SHA-256 pin for integration tests; the host is not redistributed
+in plugin releases.

@@ -196,6 +196,7 @@ try {
     Dump-Ui $options.ToInt64() 'plugin-settings-uia.json'
     Screenshot 'trafficmonitor-plugin-settings.png'
     Press-Button $options 1001
+    Wait-Condition { [TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1006)) -match 'Refresh requested' } 'native settings handled the refresh button'
     Require ([TrafficNative]::Responsive($options)) 'refresh button does not block the settings dialog'
 
     $edit = Ui-Element ([TrafficNative]::GetDlgItem($options,1002).ToInt64())
@@ -217,6 +218,7 @@ try {
     $options = Open-Options $manager
     Require ([TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1002)) -eq '45') 'saved settings survive reopening the host-owned options dialog'
     Press-Button $options 1003
+    Wait-Condition { [TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 0 } 'native settings handled the preview checkbox click'
     Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 0) 'preview mode can be disabled through the native settings control'
     Press-Button $options 1
     Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'final settings dialog closes'

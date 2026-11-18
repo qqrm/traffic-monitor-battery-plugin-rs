@@ -24,8 +24,9 @@ or ARM64EC host.
    its `plugins` directory. The DLL belongs at
    `TrafficMonitor/plugins/traffic_monitor_battery_plugin.dll`. The optional
    `headsetcontrol.exe` fallback belongs beside `TrafficMonitor.exe`.
-4. Restart TrafficMonitor. In **Options → General Settings → Plugin Manager**,
-   confirm that **Wireless Battery** is loaded.
+4. Restart TrafficMonitor. Open **Plugin Manager** from its context menu and
+   confirm that **Wireless Battery** is loaded. The same dialog is also available
+   through **Options → General Settings**.
 5. Right-click TrafficMonitor's taskbar panel and open **Display Settings**. Select
    the Battery items you want alongside upload/download speed. TrafficMonitor's
    settings control their ordering and appearance.
@@ -38,10 +39,22 @@ For a manual build, copying just the DLL to `plugins` enables native device supp
 HeadsetControl is an optional fallback for additional headsets. Keep the license
 and third-party notices with any redistributed build.
 
+The archive uses this layout relative to the TrafficMonitor directory:
+
+| Path | Contents |
+| --- | --- |
+| `plugins/traffic_monitor_battery_plugin.dll` | Native plugin DLL |
+| `plugins/traffic-monitor-battery/` | Plugin README, licenses, notices, build identity and HeadsetControl source archive |
+| `headsetcontrol.exe` | Optional battery-query helper |
+
+Plugin documents are kept in their own directory so extracting an update preserves
+TrafficMonitor's README, licenses and other documents.
+
 ### Updating and uninstalling
 
 Exit TrafficMonitor before replacing the DLL. Restart after installing the update.
-To uninstall, exit TrafficMonitor and remove this DLL from its `plugins` directory.
+To uninstall, exit TrafficMonitor and remove this DLL and the
+`plugins/traffic-monitor-battery` documentation directory.
 Remove the optional helper only if you installed it for this plugin and do not use
 it elsewhere. The plugin does not create an autostart entry or install a service.
 
@@ -114,6 +127,9 @@ binary with the plugin installed, captures native UI evidence, and repeats host
 acceptance after extracting the release ZIP into a fresh path containing spaces.
 Reports bind the source revision, host version and DLL checksum. Test fixtures
 verify integration and rendering; they do not certify a physical peripheral.
+Release assets include `trafficmonitor-with-batteries.png` and
+`trafficmonitor-plugin-settings.png`, captured during that Windows acceptance run.
+The example readings in these screenshots are visibly marked as demo data.
 
 The workflow conventions follow `qqrm-labs/template-project-rs`; native Windows
 validation follows `qqrm/rust-switcher-rs`. See

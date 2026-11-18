@@ -92,8 +92,33 @@ function Import-Msvc {
     $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if ($LASTEXITCODE -ne 0 -or -not $installation) { throw 'MSVC x64 build tools are missing' }
     $devCmd = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
-    $envLines = & $env:ComSpec /s /c "`"`"$devCmd`" -no_logo -arch=x64 -host_arch=x64 >nul && set`""
-    if ($LASTEXITCODE -ne 0) { throw 'MSVC developer environment could not be loaded' }
+    # cmd.exe does not use the CommandLineToArgvW quote rules used by PowerShell 7.
+    # Invoke a simple relative filename and pass the discovered path in the child
+    # environment instead of nesting a quoted command inside a native argument.
+    @'
+@echo off
+call "%TMPLUGIN_VSDEVCMD%" -no_logo -arch=x64 -host_arch=x64 >nul
+if errorlevel 1 exit /b %errorlevel%
+set
+'@ | Set-Content -LiteralPath (Join-Path $runRoot 'import-msvc.cmd') -Encoding ascii
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $env:ComSpec
+    $info.WorkingDirectory = $runRoot
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.Environment['TMPLUGIN_VSDEVCMD'] = $devCmd
+    foreach ($argument in '/d','/c','import-msvc.cmd') { $info.ArgumentList.Add($argument) }
+    # This output contains environment variables. Consume it in memory only and
+    # deliberately keep this process out of Start-Owned's diagnostic log capture.
+    $setup = [Diagnostics.Process]::Start($info)
+    try {
+        $outputTask = $setup.StandardOutput.ReadToEndAsync()
+        $errorTask = $setup.StandardError.ReadToEndAsync()
+        if (-not $setup.WaitForExit(60000)) { $setup.Kill($true); throw 'MSVC developer environment setup timed out' }
+        if ($setup.ExitCode -ne 0) { throw "MSVC developer environment could not be loaded: $($errorTask.GetAwaiter().GetResult())" }
+        $envLines = $outputTask.GetAwaiter().GetResult() -split '\r?\n'
+    } finally { $setup.Dispose() }
     foreach ($line in $envLines) {
         if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
     }

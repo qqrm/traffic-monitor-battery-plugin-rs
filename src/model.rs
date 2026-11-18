@@ -246,7 +246,7 @@ impl Model {
 
     pub fn tooltip(&self, slots: &[SlotView; SLOT_COUNT]) -> String {
         let mut lines = vec![if self.preview {
-            "DEMO — example battery readings; no hardware was queried".to_owned()
+            "DEMO — example battery readings; not live device data".to_owned()
         } else {
             "Wireless device batteries".to_owned()
         }];
@@ -447,7 +447,7 @@ mod tests {
         let slots = preview.slots(0, 60);
         assert!(slots[0].label.starts_with("[Demo]"));
         assert_eq!(slots[0].value, "Demo 72%");
-        assert!(preview.tooltip(&slots).contains("no hardware was queried"));
+        assert!(preview.tooltip(&slots).contains("not live device data"));
         config.preview = false;
         let real = Model::new(&config);
         assert_eq!(real.bindings[0].as_ref().unwrap().key, "real-device");
