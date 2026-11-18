@@ -1,0 +1,287 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact checked main commit to build
+        required: true
+        type: string
+      tag:
+        description: Optional tag, which must equal v followed by the Cargo version
+        required: false
+        type: string
+      publish_draft:
+        description: Create a GitHub draft release after verification
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.repository }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source_sha: ${{ steps.gates.outputs.source_sha }}
+      evidence: ${{ steps.gates.outputs.evidence }}
+      version: ${{ steps.identity.outputs.version }}
+      tag: ${{ steps.identity.outputs.tag }}
+    steps:
+      - name: Require successful main workflows at the exact source commit
+        id: gates
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        with:
+          script: |
+            const sha = context.sha;
+            if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Invalid source SHA');
+            if (context.eventName === 'workflow_dispatch' && process.env.EXPECTED_SHA !== sha) {
+              throw new Error('Selected workflow ref does not match expected_sha');
+            }
+            const repository = await github.rest.repos.get(context.repo);
+            if (repository.data.full_name !== 'qqrm/traffic-monitor-battery-plugin-rs') {
+              throw new Error('Unexpected release repository');
+            }
+            const comparison = await github.rest.repos.compareCommits({
+              ...context.repo, base: sha, head: 'main'
+            });
+            if (!['ahead', 'identical'].includes(comparison.data.status)) {
+              throw new Error('Release source is not a commit on main');
+            }
+            const evidence = [];
+            for (const [workflow, gate] of [
+              ['ci.yml', 'ci-gate'], ['workflow-security.yml', 'workflow-security-gate']
+            ]) {
+              const response = await github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id: workflow, head_sha: sha, branch: 'main', per_page: 100
+              });
+              const runs = response.data.workflow_runs.filter(run =>
+                run.head_sha === sha && ['push', 'workflow_dispatch'].includes(run.event)
+              ).sort((a, b) => b.id - a.id);
+              const run = runs[0];
+              if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
+                throw new Error(`Latest main ${workflow} run is absent, unfinished or unsuccessful at ${sha}`);
+              }
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                ...context.repo, run_id: run.id, filter: 'latest', per_page: 100
+              });
+              const matches = jobs.filter(job => job.name === gate);
+              if (matches.length !== 1 || matches[0].conclusion !== 'success') {
+                throw new Error(`Required ${gate} did not succeed in run ${run.id}`);
+              }
+              evidence.push({workflow, gate, run_id: run.id, run_attempt: run.run_attempt, source_sha: sha});
+            }
+            core.setOutput('source_sha', sha);
+            core.setOutput('evidence', JSON.stringify(evidence));
+      - name: Read version from the checked source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.gates.outputs.source_sha }}
+          persist-credentials: false
+      - name: Bind version and tag
+        id: identity
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os, re, tomllib
+          from pathlib import Path
+          package = tomllib.loads(Path('Cargo.toml').read_text())['package']
+          version = package['version']
+          if package['name'] != 'traffic-monitor-battery-plugin-rs' or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+              raise SystemExit('Unexpected package identity/version')
+          expected_tag = f'v{version}'
+          requested = os.environ.get('REQUESTED_TAG', '')
+          if os.environ['GITHUB_EVENT_NAME'] == 'push':
+              requested = os.environ['GITHUB_REF_NAME']
+          if requested and requested != expected_tag:
+              raise SystemExit('Tag does not match Cargo package version')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f'version={version}\ntag={expected_tag}\n')
+          PY
+
+  build:
+    needs: gates
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      BATTERY_HOSTED_SMOKE: '1'
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      manifest_sha: ${{ steps.manifest.outputs.manifest_sha }}
+    steps:
+      - name: Checkout the checked immutable source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.gates.outputs.source_sha }}
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: 1.100.0
+      - name: Build the production plugin
+        run: cargo build --locked --release
+      - name: Verify the DLL inside TrafficMonitor
+        shell: pwsh
+        run: ./scripts/windows-plugin-smoke.ps1 -Dll target/release/traffic_monitor_battery_plugin.dll -OutputDir artifacts/release
+      - name: Package and verify the extracted plugin inside TrafficMonitor
+        shell: pwsh
+        run: ./scripts/package.ps1 -Dll target/release/traffic_monitor_battery_plugin.dll -EvidenceDir artifacts/release -VerifyPackage
+      - name: Bind release assets to source and validation evidence
+        id: manifest
+        shell: pwsh
+        env:
+          SOURCE_SHA: ${{ needs.gates.outputs.source_sha }}
+          RELEASE_VERSION: ${{ needs.gates.outputs.version }}
+          RELEASE_TAG: ${{ needs.gates.outputs.tag }}
+          GATE_EVIDENCE: ${{ needs.gates.outputs.evidence }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publication = Join-Path $env:RUNNER_TEMP 'traffic-plugin-publication'
+          New-Item -ItemType Directory -Path $publication | Out-Null
+          Copy-Item -Path dist/* -Destination $publication
+          $env:GATE_EVIDENCE | Set-Content -LiteralPath (Join-Path $publication 'ci-gates.json') -Encoding utf8NoBOM
+          $files = @(Get-ChildItem -LiteralPath $publication -File | Where-Object Name -ne 'SHA256SUMS' | Sort-Object Name | ForEach-Object {
+              [ordered]@{ name=$_.Name; size=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+          })
+          $files | ForEach-Object { $_.sha256 + '  ' + $_.name } | Set-Content -LiteralPath (Join-Path $publication 'SHA256SUMS') -Encoding ascii
+          $hashFile = Get-Item -LiteralPath (Join-Path $publication 'SHA256SUMS')
+          $files += [ordered]@{name=$hashFile.Name;size=$hashFile.Length;sha256=(Get-FileHash -LiteralPath $hashFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+          [ordered]@{schema=1;source_sha=$env:SOURCE_SHA;version=$env:RELEASE_VERSION;tag=$env:RELEASE_TAG;run_id=$env:GITHUB_RUN_ID;files=$files} |
+              ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $publication 'manifest.json') -Encoding utf8NoBOM
+          'manifest_sha=' + (Get-FileHash -LiteralPath (Join-Path $publication 'manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant() >> $env:GITHUB_OUTPUT
+      - name: Transfer verified assets by immutable artifact ID
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/traffic-plugin-publication
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve native installation and desktop evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [gates, build]
+    if: github.event_name == 'push' || inputs.publish_draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download this run's immutable verified artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/traffic-plugin-publication
+          merge-multiple: true
+      # This writer never checks out repository code, restores caches or runs build scripts.
+      - name: Verify bytes and create an immutable draft release
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          SOURCE_SHA: ${{ needs.gates.outputs.source_sha }}
+          RELEASE_VERSION: ${{ needs.gates.outputs.version }}
+          RELEASE_TAG: ${{ needs.gates.outputs.tag }}
+          MANIFEST_SHA: ${{ needs.build.outputs.manifest_sha }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const crypto = require('node:crypto');
+            const directory = path.join(process.env.RUNNER_TEMP, 'traffic-plugin-publication');
+            const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
+            const manifestBytes = fs.readFileSync(path.join(directory, 'manifest.json'));
+            if (sha256(manifestBytes) !== process.env.MANIFEST_SHA) throw new Error('Manifest digest mismatch');
+            const manifest = JSON.parse(manifestBytes);
+            const sha = process.env.SOURCE_SHA;
+            const version = process.env.RELEASE_VERSION;
+            const tag = process.env.RELEASE_TAG;
+            if (!/^[0-9a-f]{40}$/.test(sha) || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version) || tag !== `v${version}` ||
+                manifest.schema !== 1 || manifest.source_sha !== sha || manifest.version !== version ||
+                manifest.tag !== tag || manifest.run_id !== String(context.runId) || !Array.isArray(manifest.files)) {
+              throw new Error('Publication identity mismatch');
+            }
+            const assets = new Map();
+            for (const file of manifest.files) {
+              if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(file.name) || file.name === 'manifest.json' ||
+                  !/^[0-9a-f]{64}$/.test(file.sha256) || assets.has(file.name)) throw new Error('Invalid asset identity');
+              const filename = path.join(directory, file.name);
+              const stat = fs.lstatSync(filename);
+              if (!stat.isFile() || stat.size !== file.size || stat.size > 100 * 1024 * 1024) throw new Error('Invalid asset file');
+              const bytes = fs.readFileSync(filename);
+              if (sha256(bytes) !== file.sha256) throw new Error(`Asset digest mismatch: ${file.name}`);
+              assets.set(file.name, {bytes, digest: `sha256:${file.sha256}`});
+            }
+            for (const name of [`traffic-monitor-battery-${version}-windows-x86_64.zip`,
+              `traffic-monitor-battery-${version}-source.zip`, 'headsetcontrol-4.3.0.tar.gz',
+              'host-acceptance.json', 'package-acceptance.json', 'ci-gates.json', 'SHA256SUMS']) {
+              if (!assets.has(name)) throw new Error(`Required asset absent: ${name}`);
+            }
+            const actualNames = fs.readdirSync(directory).sort();
+            const expectedNames = [...assets.keys(), 'manifest.json'].sort();
+            if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) throw new Error('Unlisted publication files');
+            assets.set('manifest.json', {bytes: manifestBytes, digest: `sha256:${process.env.MANIFEST_SHA}`});
+            const repository = await github.rest.repos.get(context.repo);
+            if (repository.data.full_name !== 'qqrm/traffic-monitor-battery-plugin-rs') throw new Error('Unexpected release repository');
+            let reference;
+            try {
+              reference = (await github.rest.git.getRef({...context.repo, ref: `tags/${tag}`})).data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              reference = (await github.rest.git.createRef({...context.repo, ref: `refs/tags/${tag}`, sha})).data;
+            }
+            let object = reference.object;
+            for (let depth = 0; object.type === 'tag' && depth < 4; depth++) {
+              object = (await github.rest.git.getTag({...context.repo, tag_sha: object.sha})).data.object;
+            }
+            if (object.type !== 'commit' || object.sha !== sha) throw new Error('Existing tag targets different source');
+            let release;
+            try {
+              release = (await github.rest.repos.getReleaseByTag({...context.repo, tag})).data;
+              if (!release.draft || release.target_commitish !== sha) throw new Error('Existing release is immutable or targets different source');
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              release = (await github.rest.repos.createRelease({
+                ...context.repo, tag_name: tag, target_commitish: sha, name: `TrafficMonitor Battery Plugin ${tag}`, draft: true,
+                body: `Verified source: ${sha}\n\nNative Windows C++ ABI and TrafficMonitor host/package acceptance passed. ` +
+                  `Checksums and source archives are attached. Physical peripheral compatibility has not been certified.\n\n` +
+                  `Build: https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+              })).data;
+            }
+            const existing = await github.paginate(github.rest.repos.listReleaseAssets, {
+              ...context.repo, release_id: release.id, per_page: 100
+            });
+            for (const [name, asset] of assets) {
+              const previous = existing.find(item => item.name === name);
+              if (previous) {
+                if (previous.digest !== asset.digest) throw new Error(`Existing release asset differs: ${name}`);
+                continue;
+              }
+              await github.rest.repos.uploadReleaseAsset({
+                ...context.repo, release_id: release.id, name, data: asset.bytes,
+                headers: {'content-type': 'application/octet-stream', 'content-length': asset.bytes.length}
+              });
+            }
+            core.notice(`Verified draft release: ${release.html_url}`);

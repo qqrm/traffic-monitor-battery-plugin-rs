@@ -1,0 +1,232 @@
+param(
+    [Parameter(Mandatory = $true)][string]$Dll,
+    [Parameter(Mandatory = $true)][string]$OutputDir,
+    [string]$HostArchive
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    $env:RUNNER_OS -ne 'Windows' -or $env:BATTERY_HOSTED_SMOKE -ne '1') {
+    throw 'Native host acceptance requires the disposable GitHub-hosted Windows job. Do not spoof these variables on a working desktop.'
+}
+if (-not [Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
+    throw 'Native TrafficMonitor acceptance requires an interactive Windows session.'
+}
+$Dll = (Resolve-Path -LiteralPath $Dll).Path
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+$OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
+$repository = Split-Path -Parent $PSScriptRoot
+# TrafficMonitor deliberately refuses portable mode below the user's Temp directory.
+# Keep our disposable installation below the job workspace instead.
+$runRoot = Join-Path $env:GITHUB_WORKSPACE ('artifacts/host installation ' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
+$checks = [System.Collections.Generic.List[string]]::new()
+$owned = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+$streams = @{}
+$harnessReports = [System.Collections.Generic.List[object]]::new()
+$hostUi = $null
+$loadedModule = $null
+$failure = $null
+$hostHash = '948ddc12cc582e8cf0b7b32e0064544f6f711265a7671c2e47343a6a0ff4908e'
+$hostUrl = 'https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.86/TrafficMonitor_V1.86_x64.zip'
+$hostProcess = $null
+$hostDirectory = $null
+$configPath = $null
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class TrafficSmoke {
+    public delegate bool EnumProc(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr w, IntPtr l);
+    public static IntPtr MainWindow(int pid) {
+        IntPtr result = IntPtr.Zero;
+        EnumWindows((w,d) => {
+            uint owner; GetWindowThreadProcessId(w,out owner);
+            if(owner == pid) { var name = new StringBuilder(256); GetClassName(w,name,name.Capacity); if(name.ToString()=="TrafficMonitor_r7XZaS4p") result=w; }
+            return true;
+        },IntPtr.Zero);
+        return result;
+    }
+}
+'@
+function Require([bool]$Condition, [string]$Description) {
+    if (-not $Condition) { throw "Failed: $Description" }
+    $checks.Add($Description)
+}
+function Start-Owned([string]$Program, [string[]]$Arguments, [string]$WorkingDirectory = $runRoot) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $Program
+    $info.WorkingDirectory = $WorkingDirectory
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($info)
+    $owned.Add($process)
+    $streams[$process.Id] = @($process.StandardOutput.ReadToEndAsync(), $process.StandardError.ReadToEndAsync())
+    return $process
+}
+function Wait-Success([Diagnostics.Process]$Process, [string]$Description, [int]$TimeoutMs = 90000) {
+    if (-not $Process.WaitForExit($TimeoutMs)) { throw "Timed out: $Description" }
+    if ($Process.ExitCode -ne 0) {
+        $log = $streams[$Process.Id]
+        throw "$Description exited $($Process.ExitCode): $($log[1].GetAwaiter().GetResult())"
+    }
+}
+function Wait-Condition([scriptblock]$Condition, [string]$Description, [int]$TimeoutMs = 30000) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (& $Condition)) {
+        if ($timer.ElapsedMilliseconds -ge $TimeoutMs) { throw "Timed out: $Description" }
+        Start-Sleep -Milliseconds 100
+    }
+}
+function Import-Msvc {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio locator is missing' }
+    $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ($LASTEXITCODE -ne 0 -or -not $installation) { throw 'MSVC x64 build tools are missing' }
+    $devCmd = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
+    $envLines = & $env:ComSpec /s /c "`"`"$devCmd`" -no_logo -arch=x64 -host_arch=x64 >nul && set`""
+    if ($LASTEXITCODE -ne 0) { throw 'MSVC developer environment could not be loaded' }
+    foreach ($line in $envLines) {
+        if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process') }
+    }
+}
+try {
+    Require (@(Get-Process -Name TrafficMonitor -ErrorAction SilentlyContinue).Count -eq 0) 'acceptance does not attach to an existing TrafficMonitor instance'
+    Require (@(Get-Process -Name wireless-battery -ErrorAction SilentlyContinue).Count -eq 0) 'standalone battery application is not running'
+    Import-Msvc
+    $harness = Join-Path $runRoot 'plugin_host.exe'
+    Push-Location $runRoot
+    try {
+        $compile = & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /permissive- /DUNICODE /D_UNICODE /external:W0 "/external:I$(Join-Path $repository 'native/vendor')" "/I$(Join-Path $repository 'native')" (Join-Path $repository 'native/tests/plugin_host.cpp') "/Fe:$harness" user32.lib 2>&1
+        $compile | Set-Content -LiteralPath (Join-Path $OutputDir 'harness-build.txt') -Encoding utf8NoBOM
+        if ($LASTEXITCODE -ne 0) { throw "Independent MSVC ABI harness compilation failed: $compile" }
+    } finally { Pop-Location }
+    $checks.Add('independent C++ consumer compiles against the pinned official TrafficMonitor interface')
+    foreach ($mode in 'preview','real','invalid') {
+        $configDirectory = Join-Path $runRoot "harness $mode"
+        New-Item -ItemType Directory -Path $configDirectory | Out-Null
+        $modeConfigPath = Join-Path $configDirectory 'traffic-monitor-battery.json'
+        if ($mode -eq 'invalid') { '{this is not valid JSON' | Set-Content -LiteralPath $modeConfigPath -Encoding utf8NoBOM }
+        else {
+            @{schema_version=1;poll_interval_secs=60;preview=($mode -eq 'preview')} | ConvertTo-Json |
+                Set-Content -LiteralPath $modeConfigPath -Encoding utf8NoBOM
+        }
+        $report = Join-Path $OutputDir "harness-$mode.json"
+        Wait-Success (Start-Owned -Program $harness -Arguments @($Dll,$configDirectory,$mode,$report)) "native plugin ABI $mode"
+        $parsed = Get-Content -Raw -LiteralPath $report | ConvertFrom-Json
+        Require ($parsed.source_sha -eq $env:GITHUB_SHA -and $parsed.run_id -eq $env:GITHUB_RUN_ID -and $null -eq $parsed.failure) "native $mode evidence belongs to this source revision and run"
+        $harnessReports.Add($parsed)
+        Copy-Item -LiteralPath $modeConfigPath -Destination (Join-Path $OutputDir "settings-$mode.json")
+    }
+    if (-not $HostArchive) {
+        $HostArchive = Join-Path $env:RUNNER_TEMP 'TrafficMonitor_V1.86_x64.zip'
+        if (-not (Test-Path -LiteralPath $HostArchive)) { Invoke-WebRequest -Uri $hostUrl -OutFile $HostArchive }
+    }
+    $HostArchive = (Resolve-Path -LiteralPath $HostArchive).Path
+    Require ((Get-FileHash -LiteralPath $HostArchive -Algorithm SHA256).Hash.ToLowerInvariant() -eq $hostHash) 'official TrafficMonitor host archive matches the pinned upstream SHA-256'
+    $installation = Join-Path $runRoot 'TrafficMonitor install'
+    Expand-Archive -LiteralPath $HostArchive -DestinationPath $installation
+    $hostExe = @(Get-ChildItem -LiteralPath $installation -Recurse -File -Filter TrafficMonitor.exe)
+    Require ($hostExe.Count -eq 1) 'official host archive contains exactly one TrafficMonitor executable'
+    $hostExe = $hostExe[0].FullName
+    $hostDirectory = Split-Path -Parent $hostExe
+    $plugins = Join-Path $hostDirectory 'plugins'
+    New-Item -ItemType Directory -Force -Path $plugins | Out-Null
+    $installedDll = Join-Path $plugins ([IO.Path]::GetFileName($Dll))
+    Copy-Item -LiteralPath $Dll -Destination $installedDll
+    Require ((Get-FileHash -LiteralPath $installedDll -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Dll -Algorithm SHA256).Hash) 'actual host loads a byte-identical copy of the requested DLL'
+    # An optional HeadsetControl companion belongs beside TrafficMonitor.exe, not in plugins/.
+    $helper = Join-Path (Split-Path -Parent (Split-Path -Parent $Dll)) 'headsetcontrol.exe'
+    if (Test-Path -LiteralPath $helper) { Copy-Item -LiteralPath $helper -Destination (Join-Path $hostDirectory 'headsetcontrol.exe') }
+    @'
+[config]
+portable_mode=true
+'@ | Set-Content -LiteralPath (Join-Path $hostDirectory 'global_cfg.ini') -Encoding utf8NoBOM
+    @'
+[general]
+language=en-US|English|
+check_update_when_start=false
+monitor_time_span=1000
+hardware_monitor_item=0
+[config]
+show_task_bar_wnd=true
+hide_main_window=true
+show_notify_icon=true
+show_tool_tip=true
+notify_icon_auto_adapt=false
+[task_bar]
+tbar_display_item=3
+plugin_display_item=qqrm.battery.01,qqrm.battery.02,qqrm.battery.03,qqrm.battery.04
+task_bar_wnd_on_left=true
+taskbar_left_space_win11=0
+taskbar_right_space_win11=280
+show_tool_tip=true
+horizontal_arrange=false
+show_status_bar=true
+cm_graph_type=false
+font_name=Segoe UI
+font_size=10
+task_bar_back_color=2105376
+transparent_color=0
+task_bar_text_color=16777215
+auto_adapt_light_theme=false
+auto_set_background_color=false
+disable_d2d=true
+'@ | Set-Content -LiteralPath (Join-Path $hostDirectory 'config.ini') -Encoding utf8NoBOM
+    $configPath = Join-Path $plugins 'traffic-monitor-battery.json'
+    @{schema_version=1;poll_interval_secs=60;preview=$true} | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
+    $hostProcess = Start-Owned -Program $hostExe -Arguments @() -WorkingDirectory $hostDirectory
+    Wait-Condition {
+        if ($hostProcess.HasExited) { throw "TrafficMonitor exited with $($hostProcess.ExitCode) before plugin load" }
+        $hostProcess.Refresh()
+        $module = @($hostProcess.Modules | Where-Object { $_.FileName -eq $installedDll })
+        if ($module.Count -eq 1) { $script:loadedModule = [ordered]@{path=$module[0].FileName;size=$module[0].ModuleMemorySize;base_address=$module[0].BaseAddress.ToInt64()}; return $true }
+        return $false
+    } 'Windows module enumeration observes the plugin loaded in real TrafficMonitor'
+    $checks.Add('Windows independently observes the exact plugin DLL mapped into official TrafficMonitor')
+    $probeProgram = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $probe = Start-Owned -Program $probeProgram -Arguments @('-NoLogo','-NoProfile','-NonInteractive','-Mta','-ExecutionPolicy','Bypass','-File',
+        (Join-Path $PSScriptRoot 'windows-host-ui.ps1'),'-ProcessId',([string]$hostProcess.Id),'-OutputDir',$OutputDir,'-ConfigPath',$configPath,'-DllName',([IO.Path]::GetFileName($Dll)))
+    Wait-Success $probe 'real TrafficMonitor desktop and settings acceptance' 180000
+    $hostUi = Get-Content -Raw -LiteralPath (Join-Path $OutputDir 'host-ui.json') | ConvertFrom-Json
+    Require ($null -eq $hostUi.failure -and $hostUi.source_sha -eq $env:GITHUB_SHA -and $hostUi.run_id -eq $env:GITHUB_RUN_ID) 'real host UI evidence matches this source revision and CI run'
+    Require (@(Get-Process -Name wireless-battery -ErrorAction SilentlyContinue).Count -eq 0) 'plugin integration never starts the standalone application'
+    $main = [TrafficSmoke]::MainWindow($hostProcess.Id)
+    Require ($main -ne [IntPtr]::Zero) 'official host remains running after plugin interaction'
+    [TrafficSmoke]::PostMessage($main,0x111,[UIntPtr]0xE141,[IntPtr]::Zero) | Out-Null
+    Wait-Success $hostProcess 'graceful TrafficMonitor exit with active plugin worker' 15000
+    $checks.Add('host exits cleanly with the plugin worker active')
+    $persisted = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
+    Require ($persisted.poll_interval_secs -eq 45 -and $persisted.preview) 'user settings persist after TrafficMonitor exits'
+} catch {
+    $failure = $_.Exception.ToString()
+} finally {
+    foreach ($process in $owned) {
+        try {
+            if (-not $process.HasExited) {
+                $window = [TrafficSmoke]::MainWindow($process.Id)
+                if ($window -ne [IntPtr]::Zero) { [TrafficSmoke]::PostMessage($window,0x111,[UIntPtr]0xE141,[IntPtr]::Zero) | Out-Null }
+                if (-not $process.WaitForExit(5000)) { $process.Kill($true); $process.WaitForExit() }
+            }
+            $log = $streams[$process.Id]
+            $log[0].GetAwaiter().GetResult() | Set-Content -LiteralPath (Join-Path $OutputDir "stdout-$($process.Id).txt") -Encoding utf8NoBOM
+            $log[1].GetAwaiter().GetResult() | Set-Content -LiteralPath (Join-Path $OutputDir "stderr-$($process.Id).txt") -Encoding utf8NoBOM
+        } catch { Write-Warning $_ }
+    }
+    if ($configPath -and (Test-Path -LiteralPath $configPath)) { Copy-Item -LiteralPath $configPath -Destination (Join-Path $OutputDir 'host-plugin-settings.json') }
+    if ($hostDirectory -and (Test-Path -LiteralPath (Join-Path $hostDirectory 'config.ini'))) { Copy-Item -LiteralPath (Join-Path $hostDirectory 'config.ini') -Destination (Join-Path $OutputDir 'host-config.ini') }
+    [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;dll_sha256=(Get-FileHash -LiteralPath $Dll -Algorithm SHA256).Hash.ToLowerInvariant();
+        host_version='1.86';host_archive_url=$hostUrl;host_archive_sha256=$hostHash;host_module=$loadedModule;physical_hardware_tested=$false;
+        checks=@($checks);harness=@($harnessReports);host_ui=$hostUi;failure=$failure} |
+        ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $OutputDir 'acceptance.json') -Encoding utf8NoBOM
+}
+if ($failure) { throw $failure }
+Write-Host "Native plugin and official TrafficMonitor acceptance passed: $($checks.Count) outer checks."

@@ -1,0 +1,27 @@
+[package]
+name = "wireless-battery-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Wireless-device battery protocols and native Windows transports"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/qqrm/traffic-monitor-battery-plugin-rs"
+publish = false
+
+[lib]
+name = "wireless_battery"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_Properties", "Win32_Devices_Communication", "Win32_Devices_Bluetooth", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_Power", "Win32_Security", "Win32_UI_Input_XboxController", "Win32_Networking_WinSock"] }
+windows = { version = "0.62", features = ["Win32_System_WinRT", "Devices_Power", "Devices_Bluetooth", "Devices_Bluetooth_Advertisement", "Devices_Enumeration", "Gaming_Input", "System_Power", "Storage_Streams", "Foundation", "Foundation_Collections"] }
+
+[dev-dependencies]
+proptest = "1"
+
+[lints]
+workspace = true
