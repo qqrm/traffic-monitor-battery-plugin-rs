@@ -20,6 +20,7 @@ public static class TrafficNative {
     public delegate bool EnumProc(IntPtr hwnd, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)] struct ListItem { public uint Mask; public int Item,SubItem; public uint State,StateMask; public IntPtr Text; public int TextMax,Image; public IntPtr Param; public int Indent,GroupId; public uint Columns; public IntPtr ColumnIndices,ColumnFormats; public int Group; }
     public class Window { public long Handle,Parent,ActualParent,Style,ExStyle; public string Class,Title; public bool Visible; public int Left,Top,Right,Bottom,Cloaked,LayeredAlpha; }
     public class DesktopState { public int SessionId,InputOpenError,ThreadReceivesInput,InputReceivesInput; public uint ThreadId,HostThreadId; public string WindowStation,ThreadDesktop,InputDesktop,HostDesktop; }
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
@@ -44,6 +45,13 @@ public static class TrafficNative {
     [DllImport("user32.dll", EntryPoint="GetUserObjectInformationW", SetLastError=true)] static extern bool UserObjectInput(IntPtr handle, int index, out int value, uint size, out uint needed);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref Point point);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint process);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr VirtualAllocEx(IntPtr process, IntPtr address, UIntPtr size, uint allocation, uint protection);
+    [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr process, IntPtr address, UIntPtr size, uint operation);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] data, UIntPtr size, out UIntPtr read);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool WriteProcessMemory(IntPtr process, IntPtr address, byte[] data, UIntPtr size, out UIntPtr written);
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr w, IntPtr l);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true, SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true, CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr SendMessageText(IntPtr window, uint message, UIntPtr w, StringBuilder text, uint flags, uint timeout, out UIntPtr result);
@@ -106,6 +114,79 @@ public static class TrafficNative {
         if(!PostMessage(window,0x111,new UIntPtr(command),IntPtr.Zero))
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Could not post TrafficMonitor command");
     }
+    // List-view messages are above WM_USER, so Windows does not marshal their
+    // pointers across processes. Allocate only a bounded request/response buffer
+    // in this test's exact owned host PID; never inspect arbitrary host memory.
+    sealed class ListBuffer : IDisposable {
+        public IntPtr Process,Address;
+        public bool PendingReply;
+        public ListBuffer(IntPtr list,int expectedPid,int size) {
+            uint pid; GetWindowThreadProcessId(list,out pid);
+            if(pid!=(uint)expectedPid || Describe(list).Class!="SysListView32") throw new Exception("Refusing to inspect an unowned/non-list control");
+            Process=OpenProcess(0x38,false,pid);
+            if(Process==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Open owned list-view process");
+            Address=VirtualAllocEx(Process,IntPtr.Zero,new UIntPtr((uint)size),0x3000,4);
+            if(Address==IntPtr.Zero) { int error=Marshal.GetLastWin32Error(); CloseHandle(Process); throw new System.ComponentModel.Win32Exception(error,"Allocate list-view response buffer"); }
+        }
+        public void Write(object value) {
+            int size=Marshal.SizeOf(value); IntPtr local=Marshal.AllocHGlobal(size);
+            try { Marshal.StructureToPtr(value,local,false); var data=new byte[size]; Marshal.Copy(local,data,0,size); UIntPtr written;
+                if(!WriteProcessMemory(Process,Address,data,new UIntPtr((uint)size),out written) || written.ToUInt64()!=(ulong)size) throw new Exception("Could not write the list-view request buffer"); }
+            finally { Marshal.FreeHGlobal(local); }
+        }
+        public byte[] Read(int offset,int size) {
+            var data=new byte[size]; UIntPtr read;
+            if(!ReadProcessMemory(Process,IntPtr.Add(Address,offset),data,new UIntPtr((uint)size),out read) || read.ToUInt64()!=(ulong)size) throw new Exception("Could not read the list-view response buffer");
+            return data;
+        }
+        public void Dispose() {
+            // A timed-out window procedure may still use its request pointer.
+            // The wrapper will terminate this owned test host after failure;
+            // its process exit releases this small allocation safely.
+            if(!PendingReply) VirtualFreeEx(Process,Address,UIntPtr.Zero,0x8000);
+            CloseHandle(Process);
+        }
+    }
+    static ulong ListMessage(IntPtr list,uint message,uint item,IntPtr data,ListBuffer buffer=null) {
+        UIntPtr result;
+        if(SendMessageTimeout(list,message,new UIntPtr(item),data,2,2000,out result)==IntPtr.Zero) {
+            if(buffer!=null) buffer.PendingReply=true;
+            throw new Exception("Owned list-view request timed out");
+        }
+        return result.ToUInt64();
+    }
+    public static string[][] ListRows(IntPtr list,int expectedPid,int columns) {
+        if(columns<1 || columns>4) throw new Exception("Unbounded list-view column request");
+        int header=Marshal.SizeOf(typeof(ListItem)); const int capacity=1024;
+        using(var buffer=new ListBuffer(list,expectedPid,header+capacity*2)) {
+            ulong count=ListMessage(list,0x1004,0,IntPtr.Zero);
+            if(count>64) throw new Exception("Unexpectedly large owned list-view");
+            var rows=new List<string[]>();
+            for(uint row=0;row<count;row++) {
+                var cells=new string[columns];
+                for(int column=0;column<columns;column++) {
+                    buffer.Write(new ListItem {Mask=1,Item=(int)row,SubItem=column,Text=IntPtr.Add(buffer.Address,header),TextMax=capacity});
+                    ulong length=ListMessage(list,0x1073,row,buffer.Address,buffer);
+                    if(length>=capacity-1) throw new Exception("List-view text exceeded the bounded response buffer");
+                    cells[column]=length==0 ? String.Empty : Encoding.Unicode.GetString(buffer.Read(header,(int)length*2));
+                }
+                rows.Add(cells);
+            }
+            return rows.ToArray();
+        }
+    }
+    public static Rect ListRowBounds(IntPtr list,int expectedPid,int row) {
+        if(row<0 || row>=64) throw new Exception("Unbounded list-view item request");
+        using(var buffer=new ListBuffer(list,expectedPid,16)) {
+            buffer.Write(new Rect());
+            if(ListMessage(list,0x100E,(uint)row,buffer.Address,buffer)==0) throw new Exception("Owned list-view item has no bounds");
+            var data=buffer.Read(0,16);
+            var first=new Point {X=BitConverter.ToInt32(data,0),Y=BitConverter.ToInt32(data,4)};
+            var last=new Point {X=BitConverter.ToInt32(data,8),Y=BitConverter.ToInt32(data,12)};
+            if(!ClientToScreen(list,ref first) || !ClientToScreen(list,ref last)) throw new Exception("Could not map owned list item to screen");
+            return new Rect {Left=first.X,Top=first.Y,Right=last.X,Bottom=last.Y};
+        }
+    }
     public static void Click(int x, int y) { SetCursorPos(x,y); mouse_event(2,0,0,0,UIntPtr.Zero); mouse_event(4,0,0,0,UIntPtr.Zero); }
 }
 '@
@@ -116,6 +197,8 @@ $tooltipText = ''
 $realTooltipText = ''
 $hostUiText = ''
 $optionsText = ''
+$managerRows = @()
+$settingsRows = @()
 $taskbar = $null
 $main = [IntPtr]::Zero
 $taskbarHitWindow = 0
@@ -212,19 +295,24 @@ function Open-Manager([IntPtr]$Main) {
     Wait-Condition { (Find-Window 'Plug-in Manage').Count -eq 1 } 'TrafficMonitor plugin manager'
     $managerWindow = [IntPtr](Find-Window 'Plug-in Manage')[0].Handle
     $script:hostUiText = Ui-Text $managerWindow.ToInt64()
-    Require ($script:hostUiText -match 'Wireless Battery' -and $script:hostUiText -match 'Load succeed') 'TrafficMonitor plugin manager independently reports successful plugin load'
     Dump-Ui $managerWindow.ToInt64() 'plugin-manager-uia.json'
     Screenshot 'trafficmonitor-plugin-manager.png'
     Trace-Desktop 'plugin manager opened'
-    $list = Ui-Element ([TrafficNative]::GetDlgItem($managerWindow,1017).ToInt64())
-    $row = $list.FindFirst([Windows.Automation.TreeScope]::Descendants,
-        (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,$DllName)))
-    if ($null -eq $row) { throw 'Installed plugin row not found in the real host manager' }
-    $rect = $row.Current.BoundingRectangle
-    Require ($rect.Width -gt 0 -and $rect.Height -gt 0) 'plugin row is visible and selectable'
+    $list = [TrafficNative]::GetDlgItem($managerWindow,1017)
+    Wait-Condition { [TrafficNative]::ListRows($list,$ProcessId,4).Length -gt 0 } 'host plugin manager populates its native list'
+    $script:managerRows = [TrafficNative]::ListRows($list,$ProcessId,4)
+    $rowIndex = -1
+    for ($i=0;$i -lt $script:managerRows.Length;$i++) { if ($script:managerRows[$i][0] -eq $DllName) { $rowIndex=$i; break } }
+    if ($rowIndex -lt 0) { throw 'Installed plugin row not found in the real host manager' }
+    $row = $script:managerRows[$rowIndex]
+    $script:hostUiText += "`n" + ($row -join ' | ')
+    Require ($row[1] -eq 'Wireless Battery' -and $row[3] -eq 'Load succeed') 'TrafficMonitor plugin manager independently reports successful plugin load'
+    Screenshot 'trafficmonitor-plugin-manager.png'
+    $rect = [TrafficNative]::ListRowBounds($list,$ProcessId,$rowIndex)
+    Require ($rect.Right -gt $rect.Left -and $rect.Bottom -gt $rect.Top) 'plugin row is visible and selectable'
     [TrafficNative]::SetForegroundWindow($managerWindow) | Out-Null
-    $x = [int]($rect.Left + [Math]::Min(20,$rect.Width/2))
-    $y = [int]($rect.Top+$rect.Height/2)
+    $x = [int]($rect.Left + [Math]::Min(20,($rect.Right-$rect.Left)/2))
+    $y = [int](($rect.Top+$rect.Bottom)/2)
     Move-Pointer $x $y 'select plugin manager row'
     [TrafficNative]::Click($x,$y)
     Wait-Condition { [TrafficNative]::IsWindowEnabled([TrafficNative]::GetDlgItem($managerWindow,1139)) } 'plugin options become available after selecting the plugin'
@@ -281,16 +369,19 @@ try {
     # independent evidence of the plugin load and its real settings interface.
     $manager = Open-Manager $main
     $options = Open-Options $manager
+    Dump-Ui $options.ToInt64() 'plugin-settings-uia.json'
+    Screenshot 'trafficmonitor-plugin-settings.png'
+    Trace-Desktop 'plugin settings opened'
     Require ([TrafficNative]::Responsive($options)) 'native plugin settings are responsive inside TrafficMonitor'
     Require ([TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1002)) -eq '60') 'poll interval was loaded into the native settings control'
     Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 1) 'preview mode is visibly enabled in the native settings control'
     Wait-Condition {
         $script:optionsText = Ui-Text $options.ToInt64()
+        $script:settingsRows = [TrafficNative]::ListRows([TrafficNative]::GetDlgItem($options,1004),$ProcessId,4)
+        $script:optionsText += "`n" + (($script:settingsRows | ForEach-Object { $_ -join ' | ' }) -join "`n")
         return $script:optionsText -match '72%' -and $script:optionsText -match '12%'
     } 'native readings list displays the current battery readings'
-    Dump-Ui $options.ToInt64() 'plugin-settings-uia.json'
     Screenshot 'trafficmonitor-plugin-settings.png'
-    Trace-Desktop 'plugin settings opened'
     Press-Button $options 1001
     Wait-Condition { [TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1006)) -match 'Refresh requested' } 'native settings handled the refresh button'
     Require ([TrafficNative]::Responsive($options)) 'refresh button does not block the settings dialog'
@@ -348,7 +439,7 @@ try {
 } finally {
     [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;process_id=$ProcessId;checks=@($checks);failure=$failure;
         physical_hardware_tested=$false;taskbar=$taskbar;taskbar_hit_window=$taskbarHitWindow;shell_activation_needed=$shellActivationNeeded;
-        tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows;desktop_trace=$desktopTrace.ToArray()} |
+        tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;plugin_manager_rows=$managerRows;settings_rows=$settingsRows;windows=$lastWindows;desktop_trace=$desktopTrace.ToArray()} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $OutputDir 'host-ui.json') -Encoding UTF8
 }
 if ($failure) { throw $failure }

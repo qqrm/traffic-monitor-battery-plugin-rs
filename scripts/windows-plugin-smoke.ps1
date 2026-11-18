@@ -205,12 +205,6 @@ show_status_bar=true
 cm_graph_type=false
 font_name=Segoe UI
 font_size=10
-task_bar_back_color=2105376
-transparent_color=0
-task_bar_text_color=16777215
-auto_adapt_light_theme=false
-auto_set_background_color=false
-disable_d2d=true
 '@ | Set-Content -LiteralPath (Join-Path $hostDirectory 'config.ini') -Encoding utf8NoBOM
     $configPath = Join-Path $plugins 'traffic-monitor-battery.json'
     @{schema_version=1;poll_interval_secs=60;preview=$true} | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
