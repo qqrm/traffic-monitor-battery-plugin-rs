@@ -203,6 +203,8 @@ $failure = $null
 $lastWindows = @()
 $tooltipText = ''
 $realTooltipText = ''
+$previewTooltip = $null
+$realTooltip = $null
 $hostUiText = ''
 $optionsText = ''
 $managerRows = @()
@@ -335,13 +337,19 @@ function Hover-Taskbar {
     Move-Pointer ($taskbar.Left+4) ($taskbar.Top+4) 'enter taskbar for preview tooltip'
     Trace-Desktop 'preview hover begins'
     Wait-Condition {
-        $tips = @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Visible -and $_.Class -eq 'tooltips_class32' })
+        $tips = @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Visible -and $_.Class -eq 'tooltips_class32' -and $_.Right -gt $_.Left -and $_.Bottom -gt $_.Top })
         foreach ($tip in $tips) {
             $script:tooltipText = Ui-Text $tip.Handle
-            if ($script:tooltipText -match 'DEMO' -and $script:tooltipText -match '72%') { return $true }
+            if ($script:tooltipText -match 'DEMO' -and $script:tooltipText -match '72%') { $script:previewTooltip=$tip; return $true }
         }
         return $false
     } 'host tooltip contains actual plugin readings' 15000
+    # The tooltip updates text before its next ordinary paint. Do not capture
+    # its initial 0x0 window or the previous mode's frame as visual evidence.
+    Start-Sleep -Milliseconds 500
+    $script:previewTooltip = [TrafficNative]::Describe([IntPtr]$previewTooltip.Handle)
+    $script:tooltipText = Ui-Text $previewTooltip.Handle
+    Require ($previewTooltip.Visible -and $previewTooltip.Right -gt $previewTooltip.Left -and $previewTooltip.Bottom -gt $previewTooltip.Top -and $tooltipText -match 'DEMO' -and $tooltipText -match '72%') 'visible preview tooltip remains correct after its ordinary paint settles'
 }
 function Hover-RealTaskbar {
     Expose-Taskbar
@@ -350,13 +358,17 @@ function Hover-RealTaskbar {
     Move-Pointer ($taskbar.Left+4) ($taskbar.Top+4) 'enter taskbar for real-mode tooltip'
     Trace-Desktop 'real-mode hover begins'
     Wait-Condition {
-        $tips = @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Visible -and $_.Class -eq 'tooltips_class32' })
+        $tips = @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Visible -and $_.Class -eq 'tooltips_class32' -and $_.Right -gt $_.Left -and $_.Bottom -gt $_.Top })
         foreach ($tip in $tips) {
             $script:realTooltipText = Ui-Text $tip.Handle
-            if ($script:realTooltipText -match 'Wireless device batteries' -and $script:realTooltipText -notmatch 'DEMO|Waiting for the first device scan|Device scan unavailable') { return $true }
+            if ($script:realTooltipText -match 'Wireless device batteries' -and $script:realTooltipText -notmatch 'DEMO|Waiting for the first device scan|Device scan unavailable') { $script:realTooltip=$tip; return $true }
         }
         return $false
     } 'host displays completed real enumeration after preview is disabled' 60000
+    Start-Sleep -Milliseconds 500
+    $script:realTooltip = [TrafficNative]::Describe([IntPtr]$realTooltip.Handle)
+    $script:realTooltipText = Ui-Text $realTooltip.Handle
+    Require ($realTooltip.Visible -and $realTooltip.Right -gt $realTooltip.Left -and $realTooltip.Bottom -gt $realTooltip.Top -and $realTooltipText -match 'Wireless device batteries' -and $realTooltipText -notmatch 'DEMO|Waiting for the first device scan|Device scan unavailable') 'visible real-mode tooltip remains correct after its ordinary paint settles'
 }
 try {
     Wait-Condition {
@@ -447,7 +459,7 @@ try {
 } finally {
     [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;process_id=$ProcessId;checks=@($checks);failure=$failure;
         physical_hardware_tested=$false;taskbar=$taskbar;taskbar_hit_window=$taskbarHitWindow;shell_activation_needed=$shellActivationNeeded;
-        tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;plugin_manager_rows=$managerRows;settings_rows=$settingsRows;windows=$lastWindows;desktop_trace=$desktopTrace.ToArray()} |
+        tooltip=$tooltipText;real_tooltip=$realTooltipText;preview_tooltip_window=$previewTooltip;real_tooltip_window=$realTooltip;plugin_manager_text=$hostUiText;options_text=$optionsText;plugin_manager_rows=$managerRows;settings_rows=$settingsRows;windows=$lastWindows;desktop_trace=$desktopTrace.ToArray()} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $OutputDir 'host-ui.json') -Encoding UTF8
 }
 if ($failure) { throw $failure }
