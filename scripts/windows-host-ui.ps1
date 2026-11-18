@@ -102,6 +102,10 @@ public static class TrafficNative {
         UIntPtr result; if(SendMessageTimeout(window,0xF0,UIntPtr.Zero,IntPtr.Zero,2,2000,out result)==IntPtr.Zero) throw new Exception("BM_GETCHECK timed out");
         return result.ToUInt32();
     }
+    public static void PostCommand(IntPtr window, uint command) {
+        if(!PostMessage(window,0x111,new UIntPtr(command),IntPtr.Zero))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Could not post TrafficMonitor command");
+    }
     public static void Click(int x, int y) { SetCursorPos(x,y); mouse_event(2,0,0,0,UIntPtr.Zero); mouse_event(4,0,0,0,UIntPtr.Zero); }
 }
 '@
@@ -204,7 +208,7 @@ function Expose-Taskbar {
     $checks.Add('screen hit-testing reaches the real TrafficMonitor panel, not an occluding shell window')
 }
 function Open-Manager([IntPtr]$Main) {
-    [TrafficNative]::PostMessage($Main,0x111,[UIntPtr]32886,[IntPtr]::Zero) | Out-Null
+    [TrafficNative]::PostCommand($Main,32886)
     Wait-Condition { (Find-Window 'Plug-in Manage').Count -eq 1 } 'TrafficMonitor plugin manager'
     $managerWindow = [IntPtr](Find-Window 'Plug-in Manage')[0].Handle
     $script:hostUiText = Ui-Text $managerWindow.ToInt64()
