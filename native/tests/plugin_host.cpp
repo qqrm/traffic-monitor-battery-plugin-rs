@@ -122,6 +122,7 @@ WbSnapshot wait_snapshot(SnapshotFn copy, Predicate condition, const char* descr
 }
 
 bool preview_ready(const WbSnapshot& current) {
+    if (!text(current.error).empty()) return false;
     std::set<int> measured;
     int assigned = 0;
     for (const auto& slot : current.slots) {

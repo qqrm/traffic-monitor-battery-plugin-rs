@@ -10,7 +10,8 @@ versions, steps to reproduce, and the security impact. A minimal sanitized
 protocol capture or configuration is more useful than an entire user profile.
 
 The plugin runs inside TrafficMonitor's process with that user's privileges.
-It does not require elevation, install a service, or make network requests.
+It does not require elevation, install a service, or make Internet requests.
+Bluetooth device communication includes BLE and RFCOMM status reads.
 The optional HeadsetControl helper is executed directly without a shell and with
 bounded output and runtime. Download release assets from this repository, verify
 their checksums, and keep TrafficMonitor and the plugin updated together.

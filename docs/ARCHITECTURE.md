@@ -54,7 +54,7 @@ saves atomically. The native options dialog is owned by the TrafficMonitor paren
 window and uses standard keyboard-accessible Win32 controls.
 
 Preview is a deliberate user option, off by default. The production DLL can show
-example devices for checking the host layout, with `[Demo]` labels and an explicit
+example devices for checking the host layout, with `Demo` readings and an explicit
 tooltip. CI uses that mode to test the exact release DLL's host integration, then
 tests normal mode independently. Preview evidence never counts as physical-device
 validation.

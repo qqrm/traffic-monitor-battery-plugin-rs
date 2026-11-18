@@ -69,6 +69,7 @@ $checks = New-Object 'System.Collections.Generic.List[string]'
 $failure = $null
 $lastWindows = @()
 $tooltipText = ''
+$realTooltipText = ''
 $hostUiText = ''
 $optionsText = ''
 $taskbar = $null
@@ -134,6 +135,19 @@ function Hover-Taskbar {
         }
         return $false
     } 'host tooltip contains actual plugin readings' 15000
+}
+function Hover-RealTaskbar {
+    [TrafficNative]::SetCursorPos(20,20) | Out-Null
+    Start-Sleep -Milliseconds 300
+    [TrafficNative]::SetCursorPos(($taskbar.Left + 4),($taskbar.Top + 4)) | Out-Null
+    Wait-Condition {
+        $tips = @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Visible -and $_.Class -eq 'tooltips_class32' })
+        foreach ($tip in $tips) {
+            $script:realTooltipText = Ui-Text $tip.Handle
+            if ($script:realTooltipText -match 'Wireless device batteries' -and $script:realTooltipText -notmatch 'DEMO|Waiting for the first device scan|Device scan unavailable') { return $true }
+        }
+        return $false
+    } 'host displays completed real enumeration after preview is disabled' 60000
 }
 try {
     Wait-Condition {
@@ -202,10 +216,16 @@ try {
     $checks.Add('native settings OK saves the user change')
     $options = Open-Options $manager
     Require ([TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1002)) -eq '45') 'saved settings survive reopening the host-owned options dialog'
-    Press-Button $options 2
+    Press-Button $options 1003
+    Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 0) 'preview mode can be disabled through the native settings control'
+    Press-Button $options 1
     Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'final settings dialog closes'
+    Wait-Condition { -not (Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json).preview } 'leaving preview mode is persisted'
     Press-Button $manager 2
     Wait-Condition { -not [TrafficNative]::IsWindow($manager) } 'host plugin manager closes'
+    Hover-RealTaskbar
+    Require ($realTooltipText -notmatch 'DEMO|Example wireless|Example game controller') 'actual host stops presenting demo devices when preview is disabled'
+    Screenshot 'trafficmonitor-real-mode.png'
     Require ([TrafficNative]::Responsive($main)) 'TrafficMonitor remains responsive after settings and refresh actions'
     $lastWindows = @([TrafficNative]::Windows($ProcessId))
     Require (@($lastWindows | Where-Object { $_.Class -like 'WirelessBatteryRust*' }).Count -eq 0) 'settings actions do not create a competing taskbar overlay'
@@ -215,7 +235,7 @@ try {
     try { $lastWindows = @([TrafficNative]::Windows($ProcessId)) } catch { Write-Warning $_ }
 } finally {
     [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;process_id=$ProcessId;checks=@($checks);failure=$failure;
-        physical_hardware_tested=$false;taskbar=$taskbar;tooltip=$tooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows} |
+        physical_hardware_tested=$false;taskbar=$taskbar;tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $OutputDir 'host-ui.json') -Encoding UTF8
 }
 if ($failure) { throw $failure }

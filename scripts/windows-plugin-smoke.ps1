@@ -205,7 +205,7 @@ disable_d2d=true
     Wait-Success $hostProcess 'graceful TrafficMonitor exit with active plugin worker' 15000
     $checks.Add('host exits cleanly with the plugin worker active')
     $persisted = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
-    Require ($persisted.poll_interval_secs -eq 45 -and $persisted.preview) 'user settings persist after TrafficMonitor exits'
+    Require ($persisted.poll_interval_secs -eq 45 -and -not $persisted.preview) 'user settings and real mode persist after TrafficMonitor exits'
 } catch {
     $failure = $_.Exception.ToString()
 } finally {

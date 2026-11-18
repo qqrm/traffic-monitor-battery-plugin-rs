@@ -64,7 +64,7 @@ Options include:
 - **Poll every**: interval in seconds, from 5 to 3600; the default is 60.
 - **Reset device slots**: deliberately assign the currently available devices anew.
 - **Preview with example devices (demo)**: show deterministic example readings for
-  checking layout without hardware. This is off by default. Preview labels and
+  checking layout without hardware. This is off by default. Preview readings and
   tooltips are visibly marked as demo data.
 
 Configuration is stored as `traffic-monitor-battery.json` in the plugin settings
