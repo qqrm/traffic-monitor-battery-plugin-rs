@@ -55,6 +55,7 @@ public static class TrafficNative {
     [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr w, IntPtr l);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true, SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true, CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr SendMessageText(IntPtr window, uint message, UIntPtr w, StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", ExactSpelling=true, CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr SendMessageInput(IntPtr window, uint message, UIntPtr w, string text, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point position);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
@@ -105,6 +106,13 @@ public static class TrafficNative {
         UIntPtr result; var value = new StringBuilder(8192);
         if(SendMessageText(window,0xD,new UIntPtr((uint)value.Capacity),value,2,2000,out result)==IntPtr.Zero) throw new Exception("WM_GETTEXT timed out");
         return value.ToString();
+    }
+    public static void SetEditText(IntPtr edit,int expectedPid,string value) {
+        uint pid; GetWindowThreadProcessId(edit,out pid);
+        if(pid!=(uint)expectedPid || Describe(edit).Class!="Edit" || !IsWindowEnabled(edit)) throw new Exception("Refusing to edit an unowned/disabled non-edit control");
+        if(value==null || value.Length>8) throw new Exception("Unbounded edit input");
+        UIntPtr result;
+        if(SendMessageInput(edit,0xC,UIntPtr.Zero,value,2,2000,out result)==IntPtr.Zero || result==UIntPtr.Zero) throw new Exception("Native edit did not accept WM_SETTEXT");
     }
     public static uint CheckState(IntPtr window) {
         UIntPtr result; if(SendMessageTimeout(window,0xF0,UIntPtr.Zero,IntPtr.Zero,2,2000,out result)==IntPtr.Zero) throw new Exception("BM_GETCHECK timed out");
@@ -386,18 +394,18 @@ try {
     Wait-Condition { [TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1006)) -match 'Refresh requested' } 'native settings handled the refresh button'
     Require ([TrafficNative]::Responsive($options)) 'refresh button does not block the settings dialog'
 
-    $edit = Ui-Element ([TrafficNative]::GetDlgItem($options,1002).ToInt64())
-    $valuePattern = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-    $valuePattern.SetValue('45')
+    $edit = [TrafficNative]::GetDlgItem($options,1002)
+    [TrafficNative]::SetEditText($edit,$ProcessId,'45')
+    Require ([TrafficNative]::ReadText($edit) -eq '45') 'native interval edit accepts the pending change before Cancel'
     Press-Button $options 2
     Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'Cancel closes plugin settings'
     $stored = Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json
     Require ($stored.poll_interval_secs -eq 60) 'Cancel preserves the persisted poll interval'
 
     $options = Open-Options $manager
-    $edit = Ui-Element ([TrafficNative]::GetDlgItem($options,1002).ToInt64())
-    $valuePattern = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-    $valuePattern.SetValue('45')
+    $edit = [TrafficNative]::GetDlgItem($options,1002)
+    [TrafficNative]::SetEditText($edit,$ProcessId,'45')
+    Require ([TrafficNative]::ReadText($edit) -eq '45') 'native interval edit accepts the pending change before Save'
     Press-Button $options 1
     Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'OK closes plugin settings'
     Wait-Condition { (Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json).poll_interval_secs -eq 45 } 'native settings persist the changed interval'
