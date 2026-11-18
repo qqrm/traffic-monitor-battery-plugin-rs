@@ -1,0 +1,7 @@
+/target/
+/dist/
+/artifacts/
+*.pdb
+*.ilk
+__pycache__/
+*.py[cod]

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_OPTIONS DIALOGEX 0, 0, 400, 300
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_CONTROLPARENT
+CAPTION "Wireless Battery - TrafficMonitor"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Wireless devices", IDC_HEADING, 16, 14, 260, 18
+    LTEXT "Choose which Battery items to display in TrafficMonitor's taskbar settings.", -1, 16, 36, 368, 22
+    CONTROL "", IDC_READINGS, "SysListView32", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER | LVS_SHOWSELALWAYS, 16, 64, 368, 122
+    PUSHBUTTON "&Refresh now", IDC_REFRESH, 16, 194, 85, 18
+    PUSHBUTTON "Reset device &slots...", IDC_RESET, 109, 194, 103, 18
+    LTEXT "&Poll every", -1, 16, 225, 49, 12
+    EDITTEXT IDC_INTERVAL, 68, 222, 43, 17, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "seconds (5-3600)", -1, 118, 225, 92, 12
+    AUTOCHECKBOX "&Preview with example devices (demo)", IDC_PREVIEW, 16, 248, 280, 14, WS_TABSTOP
+    LTEXT "", IDC_STATUS, 16, 269, 214, 22
+    DEFPUSHBUTTON "&Save", IDOK, 239, 273, 69, 18
+    PUSHBUTTON "Cancel", IDCANCEL, 315, 273, 69, 18
+END
+
+1 VERSIONINFO
+FILEVERSION APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH, 0
+PRODUCTVERSION APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH, 0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "qqrm\0"
+            VALUE "FileDescription", "Wireless Battery for TrafficMonitor\0"
+            VALUE "FileVersion", APP_VERSION_TEXT
+            VALUE "InternalName", "traffic_monitor_battery_plugin\0"
+            VALUE "LegalCopyright", "Copyright qqrm and contributors; GPL-3.0-or-later\0"
+            VALUE "OriginalFilename", "traffic_monitor_battery_plugin.dll\0"
+            VALUE "ProductName", "TrafficMonitor Battery Plugin\0"
+            VALUE "ProductVersion", APP_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

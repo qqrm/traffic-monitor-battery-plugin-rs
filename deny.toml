@@ -1,0 +1,23 @@
+# Check the complete dependency graph, including Windows, build and test dependencies.
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[licenses]
+# The plugin and derived protocol engine are GPL-3.0-or-later. The selected dependency licenses are
+# represented in THIRD_PARTY_RUST_LICENSES.txt and must remain in distribution.
+allow = ["Apache-2.0", "GPL-3.0-or-later", "MIT", "Unicode-3.0", "Unlicense"]
+confidence-threshold = 0.8
+
+[bans]
+# Transitive dependencies currently need multiple syn/getrandom versions.
+# Report them without hiding their dependency paths or allowing wildcards.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
