@@ -17,6 +17,10 @@ bounded UTF-16 strings, concurrent host callbacks, refresh, persistent bindings,
 DLL lifetime after the host releases its loader reference. Hardware polling must not
 block `DataRequired`.
 
+The gate also records `dumpbin /DEPENDENTS` output and rejects dependencies on separately
+installed Visual C++ or MFC runtime DLLs. This prevents a developer runner's installed
+redistributable from hiding a missing dependency on the user's machine.
+
 The harness runs in separate processes for these cases:
 
 | Case | Input | Required observation |

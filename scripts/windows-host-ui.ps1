@@ -19,6 +19,7 @@ using System.Text;
 public static class TrafficNative {
     public delegate bool EnumProc(IntPtr hwnd, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
     public class Window { public long Handle,Parent; public string Class,Title; public bool Visible; public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr data);
@@ -37,6 +38,10 @@ public static class TrafficNative {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string title);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    public static IntPtr WindowAt(int x,int y) { return WindowFromPoint(new Point {X=x,Y=y}); }
     static void Add(List<Window> result, HashSet<IntPtr> seen, IntPtr w, int pid) {
         uint owner; GetWindowThreadProcessId(w,out owner);
         if(owner != pid || !seen.Add(w)) return;
@@ -73,6 +78,8 @@ $realTooltipText = ''
 $hostUiText = ''
 $optionsText = ''
 $taskbar = $null
+$taskbarHitWindow = 0
+$shellActivationNeeded = $false
 
 function Require([bool]$Condition, [string]$Description) {
     if (-not $Condition) { throw "Failed: $Description" }
@@ -125,7 +132,32 @@ function Open-Options([IntPtr]$Manager) {
     Wait-Condition { (Find-Window 'Wireless Battery - TrafficMonitor').Count -eq 1 } 'plugin settings opened by TrafficMonitor'
     return [IntPtr](Find-Window 'Wireless Battery - TrafficMonitor')[0].Handle
 }
+function Expose-Taskbar {
+    # TrafficMonitor V1.86 has a documented-in-source fallback when SetParent to
+    # Explorer fails: it raises its own panel when the shell taskbar is activated.
+    # Exercise that normal user path, without changing its parent, z-order or paint.
+    $hit = [TrafficNative]::WindowAt(($taskbar.Left+4),($taskbar.Top+4))
+    if ($hit.ToInt64() -ne $taskbar.Handle) {
+        $script:shellActivationNeeded = $true
+        $shell = [TrafficNative]::FindWindow('Shell_TrayWnd',$null)
+        Require ($shell -ne [IntPtr]::Zero) 'Windows shell taskbar is available for normal activation'
+        [TrafficNative]::Click(($taskbar.Left+4),($taskbar.Top+4))
+        [TrafficNative]::SetForegroundWindow($shell) | Out-Null
+    }
+    Wait-Condition {
+        $panels = Find-Window 'TrafficMonitorTaskbarWindow'
+        if ($panels.Count -ne 1) { return $false }
+        $script:taskbar = $panels[0]
+        $script:taskbarHitWindow = [TrafficNative]::WindowAt(($script:taskbar.Left+4),($script:taskbar.Top+4)).ToInt64()
+        return $script:taskbarHitWindow -eq $script:taskbar.Handle
+    } 'TrafficMonitor taskbar panel is actually exposed to mouse input' 30000
+    $checks.Add('screen hit-testing reaches the real TrafficMonitor panel, not an occluding shell window')
+}
 function Hover-Taskbar {
+    # The fallback can raise the panel under a stationary pointer. Leave and enter
+    # it so the host's ordinary WM_MOUSEMOVE tooltip relay receives a real event.
+    [TrafficNative]::SetCursorPos(20,20) | Out-Null
+    Start-Sleep -Milliseconds 300
     [TrafficNative]::SetCursorPos(($taskbar.Left + 4),($taskbar.Top + 4)) | Out-Null
     Wait-Condition {
         $tips = @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Visible -and $_.Class -eq 'tooltips_class32' })
@@ -137,6 +169,7 @@ function Hover-Taskbar {
     } 'host tooltip contains actual plugin readings' 15000
 }
 function Hover-RealTaskbar {
+    Expose-Taskbar
     [TrafficNative]::SetCursorPos(20,20) | Out-Null
     Start-Sleep -Milliseconds 300
     [TrafficNative]::SetCursorPos(($taskbar.Left + 4),($taskbar.Top + 4)) | Out-Null
@@ -160,6 +193,7 @@ try {
     Require ($taskbar.Right -gt $taskbar.Left -and $taskbar.Bottom -gt $taskbar.Top) 'host taskbar panel has visible nonzero bounds'
     Require ([TrafficNative]::Responsive([IntPtr]$taskbar.Handle)) 'host taskbar panel responds while the plugin polls'
     Require (@([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Class -like 'WirelessBatteryRust*' }).Count -eq 0) 'no standalone battery overlay window exists inside the host'
+    Expose-Taskbar
     Start-Sleep -Milliseconds 1200
     Hover-Taskbar
     Require ($tooltipText -match '12%' -and $tooltipText -match '38%' -and $tooltipText -match '72%') 'real host tooltip obtains all preview battery values from loaded DLL'
@@ -237,7 +271,8 @@ try {
     try { $lastWindows = @([TrafficNative]::Windows($ProcessId)) } catch { Write-Warning $_ }
 } finally {
     [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;process_id=$ProcessId;checks=@($checks);failure=$failure;
-        physical_hardware_tested=$false;taskbar=$taskbar;tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows} |
+        physical_hardware_tested=$false;taskbar=$taskbar;taskbar_hit_window=$taskbarHitWindow;shell_activation_needed=$shellActivationNeeded;
+        tooltip=$tooltipText;real_tooltip=$realTooltipText;plugin_manager_text=$hostUiText;options_text=$optionsText;windows=$lastWindows} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $OutputDir 'host-ui.json') -Encoding UTF8
 }
 if ($failure) { throw $failure }

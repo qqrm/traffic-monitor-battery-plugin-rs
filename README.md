@@ -9,6 +9,9 @@ The device engine is Rust. A small MSVC C++ adapter implements the official
 TrafficMonitor plugin interface, using its MIT-licensed SDK. The complete plugin
 ships as `traffic_monitor_battery_plugin.dll`.
 
+The MSVC runtime is linked into the plugin so it does not require a separate
+Visual C++ runtime installation. Native acceptance checks the DLL's imports.
+
 ## Install
 
 Use **TrafficMonitor 1.86 x64** and the plugin's **Windows x86_64** release archive.

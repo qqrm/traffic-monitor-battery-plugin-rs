@@ -17,8 +17,9 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
 $repository = Split-Path -Parent $PSScriptRoot
 # TrafficMonitor deliberately refuses portable mode below the user's Temp directory.
-# Keep our disposable installation below the job workspace instead.
-$runRoot = Join-Path $env:GITHUB_WORKSPACE ('artifacts/host installation ' + [guid]::NewGuid().ToString('N'))
+# Use a unique sibling of the checkout instead. Do not collect the downloaded host
+# executable, its dependencies, or the disposable harness in the uploaded artifact.
+$runRoot = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) ('traffic host installation ' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
 $checks = [System.Collections.Generic.List[string]]::new()
 $owned = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
@@ -127,6 +128,11 @@ try {
     Require (@(Get-Process -Name TrafficMonitor -ErrorAction SilentlyContinue).Count -eq 0) 'acceptance does not attach to an existing TrafficMonitor instance'
     Require (@(Get-Process -Name wireless-battery -ErrorAction SilentlyContinue).Count -eq 0) 'standalone battery application is not running'
     Import-Msvc
+    $dependencies = & dumpbin.exe /nologo /dependents $Dll 2>&1
+    $dependencies | Set-Content -LiteralPath (Join-Path $OutputDir 'dll-dependencies.txt') -Encoding utf8NoBOM
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the production DLL import dependencies' }
+    $extraRuntime = @($dependencies | Where-Object { $_ -match '^\s*(?:VCRUNTIME\d|MSVCP\d|MSVCR\d|MFC\d)[^\s]*\.dll\s*$' })
+    Require ($extraRuntime.Count -eq 0) 'plugin has no external Visual C++ or MFC runtime DLL dependency'
     $harness = Join-Path $runRoot 'plugin_host.exe'
     Push-Location $runRoot
     try {
@@ -177,7 +183,7 @@ portable_mode=true
 '@ | Set-Content -LiteralPath (Join-Path $hostDirectory 'global_cfg.ini') -Encoding utf8NoBOM
     @'
 [general]
-language=en-US|English|
+language=1033
 check_update_when_start=false
 monitor_time_span=1000
 hardware_monitor_item=0
@@ -189,7 +195,7 @@ show_tool_tip=true
 notify_icon_auto_adapt=false
 [task_bar]
 tbar_display_item=3
-plugin_display_item=qqrm.battery.01,qqrm.battery.02,qqrm.battery.03,qqrm.battery.04
+plugin_display_item=qqrm.battery.01,qqrm.battery.02
 task_bar_wnd_on_left=true
 taskbar_left_space_win11=0
 taskbar_right_space_win11=280
@@ -252,6 +258,7 @@ disable_d2d=true
         host_version='1.86';host_archive_url=$hostUrl;host_archive_sha256=$hostHash;host_module=$loadedModule;physical_hardware_tested=$false;
         checks=@($checks);harness=@($harnessReports);host_ui=$hostUi;failure=$failure} |
         ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $OutputDir 'acceptance.json') -Encoding utf8NoBOM
+    try { Remove-Item -LiteralPath $runRoot -Recurse -Force } catch { Write-Warning "Could not remove the isolated host test directory: $_" }
 }
 if ($failure) { throw $failure }
 Write-Host "Native plugin and official TrafficMonitor acceptance passed: $($checks.Count) outer checks."

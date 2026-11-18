@@ -1,0 +1,4 @@
+# A plugin must load on a Windows installation without Visual Studio or the
+# separate Visual C++ redistributable. cc reads this feature and selects /MT.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
