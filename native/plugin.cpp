@@ -8,6 +8,8 @@
 #include <cstring>
 #include <cwchar>
 #include <iterator>
+#include <memory>
+#include <new>
 #include "battery_ffi.h"
 #include "resource.h"
 
@@ -280,9 +282,14 @@ ITMPlugin::OptionReturn show_options(void* parent) noexcept {
     if (!InitCommonControlsEx(&controls)) {
         return ITMPlugin::OR_OPTION_UNCHANGED;
     }
-    DialogState state{};
+    // The cached snapshot is 17 KiB. Keep it off the host UI thread's stack;
+    // the modal call completes before this owner releases the dialog state.
+    std::unique_ptr<DialogState> state{new (std::nothrow) DialogState};
+    if (!state) {
+        return ITMPlugin::OR_OPTION_UNCHANGED;
+    }
     const auto result = DialogBoxParamW(module_handle(), MAKEINTRESOURCEW(IDD_OPTIONS),
-        static_cast<HWND>(parent), options_proc, reinterpret_cast<LPARAM>(&state));
+        static_cast<HWND>(parent), options_proc, reinterpret_cast<LPARAM>(state.get()));
     if (result == -1) {
         MessageBoxW(static_cast<HWND>(parent), tr(L"Could not open the battery settings dialog.",
             L"Не удалось открыть настройки батарей."), kTitle, MB_OK | MB_ICONERROR);
