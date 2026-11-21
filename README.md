@@ -151,6 +151,16 @@ a model still depends on its transport, firmware, Windows device exposure and
 the inherited protocol implementation. Not all Bluetooth devices publish a
 battery reading. Hosted CI has no physical wireless peripherals attached.
 
+**Device support scope.** Only devices the maintainer can test on physical
+hardware are treated as supported and validated. Many upstream drivers are
+retained in the engine but remain unverified on real hardware; their code may
+need small adjustments for a specific firmware or transport variant. If you
+need support for a device that is not currently working, please open an issue
+(or a pull request) with captured HID frames and device metadata — see
+`docs/PORTING.md` for the list of drivers without dedicated golden tests.
+Contributions for additional devices are welcome and reviewed against the
+same ABI and protocol invariants.
+
 The initial binary targets x64 TrafficMonitor 1.86. x86 and ARM64EC binaries are
 not included. Plug-in installation and changes require restarting TrafficMonitor;
 the host interface provides no worker-shutdown callback for safe hot unloading.
