@@ -1,4 +1,4 @@
-//! Vader 5 Pro architecture and info queries from SDL's Flydigi protocol.
+//! Flydigi device battery protocols.
 use super::read_matching;
 use crate::{
     device::{DeviceKind, DeviceStatus, PollContext},
@@ -14,11 +14,11 @@ fn reply(d: &mut dyn HidIo, cmd: u8) -> Option<Vec<u8>> {
         (r.len() >= 5 && r[..3] == [0x5a, 0xa5, cmd]).then(|| r.to_vec())
     })
 }
-pub fn poll(ctx: &mut PollContext<'_>) {
-    if ctx.is_claimed(0x37d7, 0x2401) {
+fn try_protocol(ctx: &mut PollContext<'_>, pid: u16, name: &str, kind: DeviceKind) {
+    if ctx.is_claimed(0x37d7, pid) {
         return;
     }
-    for c in ctx.find(0x37d7, 0x2401, |c| {
+    for c in ctx.find(0x37d7, pid, |c| {
         c.usage_page == 0xffa0 && c.usage == 1 && c.in_len >= 12 && c.out_len >= 6
     }) {
         let Ok(mut d) = ctx.open(&c, AccessMode::ReadWrite) else {
@@ -50,11 +50,7 @@ pub fn poll(ctx: &mut PollContext<'_>) {
         } {
             continue;
         }
-        let mut s = DeviceStatus::new(
-            format!("flydigi:{}", c.path),
-            "Flydigi Vader 5 Pro",
-            DeviceKind::Gamepad,
-        );
+        let mut s = DeviceStatus::new(format!("flydigi:{}", c.path), name, kind);
         s.via = if connection == if modern { 1 } else { 2 } {
             "2.4 GHz receiver"
         } else {
@@ -63,6 +59,12 @@ pub fn poll(ctx: &mut PollContext<'_>) {
         .into();
         s.percent = Some(if state == 2 { 100 } else { level * 20 });
         s.charging = state == 1;
-        ctx.add(s, 0x37d7, 0x2401);
+        ctx.add(s, 0x37d7, pid);
     }
+}
+pub fn poll(ctx: &mut PollContext<'_>) {
+    // Vader 5 Pro
+    try_protocol(ctx, 0x2401, "Flydigi Vader 5 Pro", DeviceKind::Gamepad);
+    // APEX 6 (try same protocol)
+    try_protocol(ctx, 0x2502, "Flydigi APEX 6", DeviceKind::Gamepad);
 }
