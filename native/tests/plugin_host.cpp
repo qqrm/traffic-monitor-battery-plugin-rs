@@ -7,6 +7,7 @@
 #include "battery_ffi.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -26,11 +27,15 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace {
 using Clock = std::chrono::steady_clock;
 std::vector<std::string> checks;
+std::uint64_t concurrent_reads{};
+unsigned concurrent_publications{};
+unsigned readers_observing_publication{};
 
 void require(bool passed, const char* description) {
     if (!passed) throw std::runtime_error(description);
@@ -110,6 +115,33 @@ WbSnapshot snapshot(SnapshotFn copy) {
     return result;
 }
 
+template <typename Value, typename Getter>
+Value check_output_canaries(Getter getter) {
+    struct Guarded {
+        unsigned char before[32];
+        Value value;
+        unsigned char after[32];
+    };
+    static_assert(std::is_trivially_copyable_v<Value>);
+    static_assert(offsetof(Guarded, value) == 32);
+    static_assert(offsetof(Guarded, after) == 32 + sizeof(Value));
+    Guarded guarded{};
+    std::memset(&guarded, 0x5a, sizeof(guarded));
+    std::array<unsigned char, sizeof(Guarded)> original{};
+    std::memcpy(original.data(), &guarded, sizeof(guarded));
+    for (const std::size_t size : {std::size_t{0}, std::size_t{1}, sizeof(Value) - 1,
+                                   sizeof(Value) + 1, (std::numeric_limits<std::size_t>::max)()}) {
+        require(getter(&guarded.value, size) != 0, "FFI rejects unsupported output sizes");
+        require(std::memcmp(&guarded, original.data(), sizeof(guarded)) == 0,
+                "rejected FFI output leaves every byte and both canaries unchanged");
+    }
+    require(getter(&guarded.value, sizeof(Value)) == 0, "exact-size FFI output succeeds");
+    require(std::all_of(std::begin(guarded.before), std::end(guarded.before), [](unsigned char c) { return c == 0x5a; }) &&
+            std::all_of(std::begin(guarded.after), std::end(guarded.after), [](unsigned char c) { return c == 0x5a; }),
+            "successful FFI copy preserves both red zones");
+    return guarded.value;
+}
+
 template <typename Predicate>
 WbSnapshot wait_snapshot(SnapshotFn copy, Predicate condition, const char* description, int seconds = 30) {
     const auto deadline = Clock::now() + std::chrono::seconds(seconds);
@@ -134,6 +166,83 @@ bool preview_ready(const WbSnapshot& current) {
     return assigned == 4 && measured == std::set<int>{-1, 12, 38, 72};
 }
 
+void concurrent_contract(ITMPlugin* plugin, SnapshotFn copy, bool publish_preview) {
+    constexpr std::size_t reader_count = 4;
+    std::atomic<bool> failed{false};
+    std::atomic<bool> start{false};
+    std::atomic<unsigned> ready{};
+    std::array<std::atomic<std::uint64_t>, reader_count> reads{};
+    std::array<std::atomic<std::uint64_t>, reader_count> first_revision{};
+    std::array<std::atomic<std::uint64_t>, reader_count> last_revision{};
+    std::vector<std::jthread> readers;
+    for (std::size_t index = 0; index < reader_count; ++index) {
+        readers.emplace_back([&, index](std::stop_token stop) {
+            try {
+                first_revision[index] = snapshot(copy).revision;
+                ready.fetch_add(1);
+                while (!start.load() && !stop.stop_requested()) std::this_thread::yield();
+                while (!stop.stop_requested()) {
+                    const auto current = snapshot(copy);
+                    if (publish_preview && !preview_ready(current)) failed = true;
+                    last_revision[index] = current.revision;
+                    for (int i = 0; i < 16; ++i) {
+                        auto* item = plugin->GetItem(i);
+                        if (item == nullptr) throw std::runtime_error("concurrent item disappeared");
+                        if (checked_string(item->GetItemId()).empty()) failed = true;
+                        (void)utf8(checked_string(item->GetItemValueText()));
+                        (void)utf8(checked_string(item->GetItemLableText()));
+                    }
+                    (void)utf8(checked_string(plugin->GetTooltipInfo()));
+                    reads[index].fetch_add(1);
+                    std::this_thread::yield();
+                }
+            } catch (...) { failed = true; }
+        });
+    }
+    std::exception_ptr writer_failure;
+    try {
+        const auto deadline = Clock::now() + std::chrono::seconds(10);
+        while (ready.load() != reader_count && !failed.load() && Clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (ready.load() != reader_count || failed.load()) throw std::runtime_error("concurrent readers did not start");
+        start = true;
+        if (publish_preview) {
+            for (int round = 0; round < 8; ++round) {
+                const auto before = snapshot(copy).revision;
+                for (int tick = 0; tick < 25; ++tick) plugin->DataRequired();
+                plugin->OnPluginCommand(0, nullptr, nullptr);
+                (void)wait_snapshot(copy, [before](const WbSnapshot& current) {
+                    return current.revision > before && preview_ready(current);
+                }, "a forced preview refresh publishes while readers are active");
+                ++concurrent_publications;
+            }
+        } else {
+            // Do not multiply real hardware scans just to stress getters.
+            for (int tick = 0; tick < 200; ++tick) plugin->DataRequired();
+        }
+        for (;;) {
+            bool observed = true;
+            for (std::size_t index = 0; index < reader_count; ++index)
+                observed &= reads[index].load() > 0 && (!publish_preview || last_revision[index].load() > first_revision[index].load());
+            if (observed) break;
+            if (failed.load() || Clock::now() >= deadline) throw std::runtime_error("readers did not observe the required published snapshots");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    } catch (...) { writer_failure = std::current_exception(); }
+    for (auto& reader : readers) reader.request_stop();
+    for (auto& reader : readers) reader.join();
+    if (writer_failure) std::rethrow_exception(writer_failure);
+    for (std::size_t index = 0; index < reader_count; ++index) {
+        concurrent_reads += reads[index].load();
+        if (last_revision[index].load() > first_revision[index].load()) ++readers_observing_publication;
+    }
+    require(!failed.load(), "concurrent host callbacks return complete bounded UTF-16 snapshots");
+    require(concurrent_reads >= reader_count, "every concurrent reader completed its getter sequence");
+    if (publish_preview)
+        require(concurrent_publications == 8 && readers_observing_publication == reader_count,
+                "all four readers observed new snapshots during eight verified publications");
+}
+
 std::string file_text(const std::filesystem::path& path) {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) throw std::runtime_error("Cannot read configuration evidence");
@@ -147,6 +256,8 @@ void write_report(const std::filesystem::path& path, const std::string& mode, co
     output << "{\"schema\":1,\"source_sha\":" << json(environment(L"GITHUB_SHA"))
            << ",\"run_id\":" << json(environment(L"GITHUB_RUN_ID"))
            << ",\"mode\":" << json(mode) << ",\"physical_hardware_tested\":false,\"callback_ms\":" << callback_ms
+           << ",\"concurrent_reads\":" << concurrent_reads << ",\"concurrent_publications\":" << concurrent_publications
+           << ",\"readers_observing_publication\":" << readers_observing_publication
            << ",\"checks\":[";
     for (std::size_t i = 0; i < checks.size(); ++i) output << (i == 0 ? "" : ",") << json(checks[i]);
     output << "],\"failure\":" << (failure.empty() ? "null" : json(failure)) << ",\"slots\":[";
@@ -183,6 +294,10 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
     require(plugin->GetCommandCount() >= 3, "refresh settings and preview commands are exposed");
     require(!checked_string(plugin->GetCommandName(0)).empty(), "refresh command has a host menu label");
     require(copy(nullptr, sizeof(WbSnapshot)) != 0, "FFI rejects a null snapshot output");
+    const auto guarded_snapshot = check_output_canaries<WbSnapshot>(copy);
+    require(guarded_snapshot.abi_version == 1 && guarded_snapshot.slot_count == 16,
+            "canary-protected snapshot carries the supported ABI");
+    (void)check_output_canaries<WbOptions>(get_options);
     WbSnapshot sentinel;
     std::memset(&sentinel, 0x5a, sizeof(sentinel));
     const auto before = sentinel;
@@ -192,12 +307,20 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
     require(get_options(&options, sizeof(options)) == 0, "bounded options getter succeeds");
     require(options.abi_version == 1 && options.poll_interval_secs == 60 && options.preview == (mode == L"preview" ? 1U : 0U),
             "TrafficMonitor configuration directory and persisted options are respected");
-    auto invalid = options;
-    invalid.poll_interval_secs = 0;
-    require(set_options(&invalid, sizeof(invalid)) != 0, "invalid poll interval is rejected");
-    WbOptions retained{};
-    require(get_options(&retained, sizeof(retained)) == 0 && std::memcmp(&options, &retained, sizeof(options)) == 0,
-            "rejected options do not overwrite valid settings");
+    const std::array<WbOptions, 6> invalid_options{{
+        {options.abi_version, 0, options.preview, 0},
+        {options.abi_version, 3601, options.preview, 0},
+        {0, options.poll_interval_secs, options.preview, 0},
+        {options.abi_version + 1, options.poll_interval_secs, options.preview, 0},
+        {options.abi_version, options.poll_interval_secs, 2, 0},
+        {options.abi_version, options.poll_interval_secs, options.preview, 1},
+    }};
+    for (const auto& invalid : invalid_options) {
+        require(set_options(&invalid, sizeof(invalid)) != 0, "invalid options version flags or poll interval are rejected");
+        WbOptions retained{};
+        require(get_options(&retained, sizeof(retained)) == 0 && std::memcmp(&options, &retained, sizeof(options)) == 0,
+                "rejected options do not overwrite valid settings");
+    }
 
     const auto initial = snapshot(copy);
     const auto begin = Clock::now();
@@ -244,28 +367,7 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
         require(text(result.error).empty(), "real Windows enumeration completes without a runtime error");
     }
 
-    std::atomic<bool> failed{false};
-    std::vector<std::thread> readers;
-    for (int thread_index = 0; thread_index < 4; ++thread_index) {
-        readers.emplace_back([plugin, &failed] {
-            try {
-                for (int pass = 0; pass < 200; ++pass) {
-                    for (int i = 0; i < 16; ++i) {
-                        auto* item = plugin->GetItem(i);
-                        if (checked_string(item->GetItemId()).empty()) failed = true;
-                        (void)utf8(checked_string(item->GetItemValueText()));
-                        (void)utf8(checked_string(item->GetItemLableText()));
-                    }
-                    (void)utf8(checked_string(plugin->GetTooltipInfo()));
-                }
-            } catch (...) { failed = true; }
-        });
-    }
-    const auto concurrent_begin = Clock::now();
-    for (int i = 0; i < 200; ++i) plugin->DataRequired();
-    for (auto& reader : readers) reader.join();
-    require(!failed, "concurrent host polling and text getters remain valid UTF-16");
-    require(Clock::now() - concurrent_begin < std::chrono::seconds(10), "concurrent callbacks remain responsive");
+    concurrent_contract(plugin, copy, mode == L"preview");
 }
 } // namespace
 

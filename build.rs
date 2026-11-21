@@ -32,6 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .flag("/permissive-")
         .flag("/EHsc")
         .flag("/W4")
+        .flag("/analyze")
         .warnings_into_errors(true)
         .compile("trafficmonitor_adapter");
     for lib in ["user32", "comctl32", "gdi32"] {
