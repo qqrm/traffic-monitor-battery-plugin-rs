@@ -18,9 +18,15 @@ canaries. They check exact, short, long and extreme buffer sizes, unchanged outp
 rejection, ABI/flag rejection, malformed UTF-16, startup unknown readings and bounded
 UTF-16 truncation. Controlled transport tests run the **production worker scheduler**
 with device I/O held behind a channel. While the poll is blocked, snapshot reads,
-ordinary host ticks and option changes must finish. The tests also verify request
+ordinary host ticks and option changes must finish. The tests also verify ordinary-tick
 coalescing and rejection of an in-flight result after the configuration generation
 changes. These tests make no physical-device compatibility claim.
+
+The UTF-16 rejection test pairs each malformed absolute path with the valid path
+that lossy decoding would produce. The valid path contains a real configuration and
+must first be accepted. This isolates the encoding check from absolute-path and I/O
+validation. Global-FFI tests are serialized and their temporary files are cleaned up
+on success or assertion failure.
 
 `native/tests/adapter_contract.cpp` compiles the actual `native/plugin.cpp` translation
 unit with deterministic C ABI fixtures. It checks the C++ consumer's invalid-version,
@@ -59,6 +65,10 @@ revision, and requires all four active readers to observe a revision newer than 
 initial snapshot. This prevents an idle polling interval from turning the test into
 read-only concurrency. Real mode stresses getters without multiplying hardware scans.
 The receipts include publication and reader counts, not just a thread count.
+Each reader must observe at least one newer revision, not every publication. The
+preview payload is unchanged between refreshes; this progress check does not prove
+cross-field coherence under every possible publication interleaving. The controlled
+Rust test covers ordinary ticks, not a burst of forced refresh requests.
 
 The gate also records `dumpbin /DEPENDENTS` output and rejects dependencies on separately
 installed Visual C++ or MFC runtime DLLs. This prevents a developer runner's installed
@@ -128,3 +138,26 @@ controller or Bluetooth stack, and does not simulate a Windows 11 workstation. P
 unit tests cover deterministic responses; the original driver's supported-device lists
 and hardware behavior remain separate from that evidence. The first distributable
 architecture is x64; a plugin DLL must match the host process architecture.
+
+## Independent mutation audit (2026-11-21)
+
+Three additional faults were selected independently of the two native controls and
+tested against published revision `0af54208e267681e4cb3fe9d8264448a0d889aee`.
+The source snapshot matched the published Git blobs. Each mutant compiled before
+the unchanged Linux plugin unit and FFI integration suites were executed.
+
+| Mutation | Original suite | Suite with the absolute-path UTF-16 regression |
+| --- | --- | --- |
+| Discard no stale-generation results | Failed: five assigned slots instead of four | Same failure |
+| Make every ordinary tick force a scan | Failed: bounded wait for the expected published reading | Same failure |
+| Decode invalid UTF-16 lossily | Passed all 24 tests | Failed: success returned where invalid input must be rejected |
+
+The original malformed UTF-16 examples were also relative paths. The absolute-path
+check masked the missing encoding check in the third mutant. The added test removes
+that second rejection reason. The clean baseline passes 21 plugin unit tests and
+four FFI integration tests; all three compiled mutants are now detected. Neither
+pass counts nor these selected mutations are a whole-project mutation score.
+No build failures or external process timeouts were counted as behavioral detection.
+The ordinary-tick mutant fails an internal five-second test deadline, rather than
+an exact value assertion. This experiment did not execute Windows or real devices;
+the Windows CI and actual-host acceptance remain separate gates.

@@ -1,15 +1,52 @@
 //! Exercise the exported Rust C ABI with valid aligned storage and hostile sizes.
-use std::mem::size_of;
+use std::{
+    mem::size_of,
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use traffic_monitor_battery_plugin::{
     abi::{ABI_VERSION, WbOptions, WbSnapshot, write_text},
+    config::Config,
     wb_copy_snapshot, wb_get_options, wb_set_config_dir, wb_set_options,
 };
 
 const CANARY: u64 = 0xa55a_c33c_9669_f00f;
 const GUARD_WORDS: usize = 4;
+static FFI_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+struct TemporaryDirectory(PathBuf);
+
+impl TemporaryDirectory {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "tm-battery-ffi-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir(&directory)?;
+        Ok(Self(directory))
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        // Also remove the fixture if an assertion unwinds before normal cleanup.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 #[test]
 fn rejected_ffi_output_sizes_preserve_every_byte_and_success_preserves_canaries() {
+    let _guard = FFI_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let snapshot_words = size_of::<WbSnapshot>().div_ceil(size_of::<u64>());
     let mut storage = vec![CANARY; snapshot_words + 2 * GUARD_WORDS];
     for size in [
@@ -78,6 +115,9 @@ fn rejected_ffi_output_sizes_preserve_every_byte_and_success_preserves_canaries(
 
 #[test]
 fn malformed_options_and_utf16_paths_do_not_change_configuration() {
+    let _guard = FFI_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let before = WbOptions::default();
     let invalid = [
         WbOptions {
@@ -130,6 +170,55 @@ fn malformed_options_and_utf16_paths_do_not_change_configuration() {
         0
     );
     assert_eq!(before, after);
+}
+
+#[test]
+fn malformed_utf16_is_rejected_in_otherwise_valid_absolute_paths()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _guard = FFI_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let directory = TemporaryDirectory::new()?;
+    assert!(directory.0.is_absolute());
+
+    for (valid_name, invalid_name) in [
+        ("\u{fffd}", &[0xd800][..]),
+        ("\u{fffd}", &[0xdc00][..]),
+        ("\u{fffd}\u{fffd}", &[0xdc00, 0xd800][..]),
+    ] {
+        // The valid path is exactly where lossy decoding would send the invalid
+        // one. A real directory and valid file rule out unrelated path/I/O errors.
+        // Default settings keep the other global-FFI tests independent of order.
+        let valid_path = directory.0.join(valid_name);
+        Config::default().save(&valid_path)?;
+        let valid_units: Vec<u16> = valid_path
+            .to_str()
+            .ok_or("temporary configuration path is not Unicode")?
+            .encode_utf16()
+            .collect();
+        // SAFETY: the entire UTF-16 input is live, readable and aligned.
+        assert_eq!(
+            unsafe { wb_set_config_dir(valid_units.as_ptr(), valid_units.len()) },
+            0,
+            "the comparable valid absolute path must be accepted",
+        );
+
+        let mut invalid_units = valid_units;
+        invalid_units.truncate(invalid_units.len() - valid_name.encode_utf16().count());
+        invalid_units.extend_from_slice(invalid_name);
+        assert!(invalid_units.len() <= 32_767);
+        assert!(!invalid_units.contains(&0));
+        assert!(String::from_utf16(&invalid_units).is_err());
+        // SAFETY: malformed UTF-16 is still initialized, readable u16 storage.
+        assert_eq!(
+            unsafe { wb_set_config_dir(invalid_units.as_ptr(), invalid_units.len()) },
+            1,
+            "malformed UTF-16 must be rejected even when its decoded path is otherwise valid",
+        );
+    }
+
+    std::fs::remove_dir_all(&directory.0)?;
+    Ok(())
 }
 
 fn check_text<const N: usize>(input: &str) {
