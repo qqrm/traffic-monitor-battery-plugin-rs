@@ -253,6 +253,14 @@ impl Runtime {
 
     /// Tick starts one worker, then performs only a bounded coalesced channel operation.
     pub fn tick(&self, force: bool) -> Result<(), Error> {
+        self.tick_with(force, worker_main)
+    }
+
+    fn tick_with(
+        &self,
+        force: bool,
+        run: impl FnOnce(&Shared, Receiver<()>) -> Result<(), Error> + Send + 'static,
+    ) -> Result<(), Error> {
         self.config_for_update()?;
         let mut worker = self.worker.lock().map_err(|_| poisoned())?;
         if worker.is_none() {
@@ -262,7 +270,7 @@ impl Runtime {
             thread::Builder::new()
                 .name("tm-battery-poll".into())
                 .spawn(move || {
-                    let result = catch_unwind(AssertUnwindSafe(|| worker_main(&shared, receiver)));
+                    let result = catch_unwind(AssertUnwindSafe(|| run(&shared, receiver)));
                     match result {
                         Ok(Ok(())) => {}
                         Ok(Err(error)) => shared.error(error.to_string()),
@@ -315,6 +323,29 @@ fn worker_main(shared: &Shared, receiver: Receiver<()>) -> Result<(), Error> {
     let mut engine =
         wireless_battery::model::Engine::new(wireless_battery::platform::hid::WindowsHid)
             .with_native();
+    worker_loop(shared, receiver, |_config| {
+        #[cfg(windows)]
+        {
+            engine.ignored = wireless_battery::model::parse_ignored(&_config.ignored_devices);
+            engine.poll()
+        }
+        #[cfg(not(windows))]
+        {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Native battery discovery requires Windows",
+            ))
+        }
+    })
+}
+
+// The scheduler, generation check and publication path are shared by native
+// discovery and controlled transport tests. Only the device I/O is substituted.
+fn worker_loop(
+    shared: &Shared,
+    receiver: Receiver<()>,
+    mut poll: impl FnMut(&Config) -> io::Result<Vec<wireless_battery::device::DeviceStatus>>,
+) -> Result<(), Error> {
     let mut next_poll = Instant::now();
     loop {
         let forced = shared.force.swap(false, Ordering::AcqRel);
@@ -326,19 +357,7 @@ fn worker_main(shared: &Shared, receiver: Receiver<()>) -> Result<(), Error> {
             let result = if config.preview {
                 Ok(preview_devices())
             } else {
-                #[cfg(windows)]
-                {
-                    engine.ignored =
-                        wireless_battery::model::parse_ignored(&config.ignored_devices);
-                    engine.poll()
-                }
-                #[cfg(not(windows))]
-                {
-                    Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        "Native battery discovery requires Windows",
-                    ))
-                }
+                poll(&config)
             };
             // Configuration writes and adoption of new bindings share one I/O lock. A
             // poll started under an older configuration is discarded after an option change.
@@ -416,6 +435,10 @@ fn pin_module() -> Result<(), Error> {
 fn pin_module() -> Result<(), Error> {
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "runtime_contract_tests.rs"]
+mod contract_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

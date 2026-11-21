@@ -132,6 +132,16 @@ try {
     Require (@(Get-Process -Name TrafficMonitor -ErrorAction SilentlyContinue).Count -eq 0) 'acceptance does not attach to an existing TrafficMonitor instance'
     Require (@(Get-Process -Name wireless-battery -ErrorAction SilentlyContinue).Count -eq 0) 'standalone battery application is not running'
     Import-Msvc
+    $contractRunner = Join-Path $runRoot 'native-contract-controls.exe'
+    $runnerBuild = & rustc --edition=2024 -D warnings (Join-Path $repository 'scripts/native-contract-controls.rs') -o $contractRunner 2>&1
+    $runnerBuild | Set-Content -LiteralPath (Join-Path $OutputDir 'native-control-runner-build.txt') -Encoding utf8NoBOM
+    if ($LASTEXITCODE -ne 0) { throw "Native contract runner compilation failed: $runnerBuild" }
+    $nativeEvidence = Join-Path $OutputDir 'native-contracts'
+    Wait-Success (Start-Owned -Program $contractRunner -Arguments @($repository,(Join-Path $runRoot 'native-contract-work'),$nativeEvidence)) 'MSVC analysis, adapter contracts and negative controls' 360000
+    $nativeContracts = Get-Content -Raw -LiteralPath (Join-Path $nativeEvidence 'native-contract-controls.json') | ConvertFrom-Json
+    Require ($nativeContracts.source_sha -eq $env:GITHUB_SHA -and $null -eq $nativeContracts.failure -and
+        @($nativeContracts.receipts | Where-Object outcome -eq 'passed').Count -eq 1 -and
+        @($nativeContracts.receipts | Where-Object outcome -eq 'detected').Count -eq 2) 'native adapter contracts pass and both isolated defects are detected for this source revision'
     $dependencies = & dumpbin.exe /nologo /dependents $Dll 2>&1
     $dependencies | Set-Content -LiteralPath (Join-Path $OutputDir 'dll-dependencies.txt') -Encoding utf8NoBOM
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the production DLL import dependencies' }
