@@ -20,7 +20,7 @@ void require_contract(bool passed, const char* description) {
 }
 
 void set_fixture(const wchar_t* value, std::int32_t percent) {
-    fixture = {};
+    std::memset(&fixture, 0, sizeof(fixture));
     fixture_status = 0;
     fixture.abi_version = WB_ABI_VERSION;
     fixture.slot_count = static_cast<std::uint32_t>(WB_SLOT_COUNT);

@@ -51,7 +51,9 @@ const WbSnapshot& snapshot() noexcept {
     thread_local WbSnapshot result{};
     if (wb_copy_snapshot(&result, sizeof(result)) != 0 ||
         result.abi_version != WB_ABI_VERSION || result.slot_count != WB_SLOT_COUNT) {
-        result = {};
+        // Clear the POD buffer in place. Aggregate assignment materializes a
+        // 17 KiB temporary on the host callback's stack (MSVC C6262).
+        std::memset(&result, 0, sizeof(result));
         for (auto& slot : result.slots) {
             slot.percent = -1;
             slot.value[0] = 0x2014;
