@@ -43,7 +43,7 @@ void require_fallback(ITMPlugin* plugin, IPluginItem* item) {
 void abi_contract() {
     auto* plugin = static_cast<ITMPlugin*>(wb_plugin_instance());
     auto* item = plugin->GetItem(0);
-    require_contract(item != nullptr, "first adapter item exists");
+    if (item == nullptr) throw std::runtime_error("first adapter item exists");
     set_fixture(L"Fixture 72%", 72);
     require_contract(std::wstring(item->GetItemValueText()) == L"Fixture 72%", "valid fixture reaches the native getter");
 
@@ -67,7 +67,7 @@ void abi_contract() {
 void pointer_lifetime_contract() {
     auto* plugin = static_cast<ITMPlugin*>(wb_plugin_instance());
     auto* item = plugin->GetItem(0);
-    require_contract(item != nullptr, "first adapter item exists");
+    if (item == nullptr) throw std::runtime_error("first adapter item exists");
     std::promise<void> a_read;
     std::promise<void> b_read;
     auto a_ready = a_read.get_future();
