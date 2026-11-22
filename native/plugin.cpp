@@ -77,10 +77,8 @@ const wchar_t* wide(const std::uint16_t* value) noexcept {
     return reinterpret_cast<const wchar_t*>(value);
 }
 
-// Pick a Lucide device-type alpha mask. Charging uses the battery-charging
-// glyph; otherwise the glyph reflects DeviceKind (mouse/headset/keyboard/gamepad).
-const std::uint8_t* device_mark(std::uint32_t kind, bool charging) noexcept {
-    if (charging) return BATTERY_CHARGING_MARK_ALPHA;
+// Pick a Lucide device-type alpha mask by DeviceKind (mouse/headset/keyboard/gamepad).
+const std::uint8_t* device_mark(std::uint32_t kind) noexcept {
     switch (kind) {
     case 1: return MOUSE_MARK_ALPHA;
     case 2: return HEADPHONES_MARK_ALPHA;
@@ -404,20 +402,31 @@ public:
             DrawTranslucentRect(hdc, fill_rect, fill_color, 72);
         }
 
-        // Device-type icon (or battery-charging while charging), then the
-        // percentage text — both drawn inside the translucent block.
+        // Device-type icon always on the left (never replaced by the charging
+        // glyph), then the bare percentage inside the translucent block.
         const int icon_top = tile_rect.top + (std::max)(0, (h - icon_size) / 2);
         const RECT icon_rect{x + padding, icon_top, x + padding + icon_size, icon_top + icon_size};
-        DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind, charging), fill_color);
+        DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind), fill_color);
 
+        // Reserve room on the right for the charging indicator when active.
+        const int charge_icon = charging ? (std::max)(10, (std::min)(14, h - padding * 2)) : 0;
         wchar_t text[32]{};
-        swprintf_s(text, charging ? L"%d%% +" : L"%d%%", percent);
+        swprintf_s(text, L"%d%%", percent);
         const int old_bk = SetBkMode(hdc, TRANSPARENT);
         const COLORREF old_color = SetTextColor(hdc, text_color);
-        RECT text_rect{x + padding + icon_size + gap, y, x + w - padding, y + h};
+        RECT text_rect{x + padding + icon_size + gap, y,
+            x + w - padding - (charge_icon != 0 ? charge_icon + gap : 0), y + h};
         DrawTextW(hdc, text, -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SetTextColor(hdc, old_color);
         SetBkMode(hdc, old_bk);
+
+        // Charging indicator on the right edge, only while actually charging.
+        if (charging) {
+            const RECT charge_rect{x + w - padding - charge_icon, icon_top,
+                x + w - padding, icon_top + charge_icon};
+            DrawDeviceMark(hdc, charge_rect, BATTERY_CHARGING_MARK_ALPHA,
+                RGB(60, 190, 110));
+        }
     }
     void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) noexcept override {
         HDC hdc = static_cast<HDC>(hDC);
