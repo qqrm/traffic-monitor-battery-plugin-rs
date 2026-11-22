@@ -5,6 +5,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "native/battery_ffi.h",
         "native/resource.h",
         "native/plugin.rc",
+        "native/PluginDraw.h",
+        "native/LogitechMark.h",
         "native/vendor/PluginInterface.h",
     ] {
         println!("cargo:rerun-if-changed={path}");
@@ -35,7 +37,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .flag("/analyze")
         .warnings_into_errors(true)
         .compile("trafficmonitor_adapter");
-    for lib in ["user32", "comctl32", "gdi32"] {
+    // msimg32 provides AlphaBlend used by the reused DibSurface/BlendSurface
+    // drawing primitives (same as the proven AI-usage and native battery plugins).
+    for lib in ["user32", "comctl32", "gdi32", "msimg32"] {
         println!("cargo:rustc-link-lib={lib}");
     }
     let major = env!("CARGO_PKG_VERSION_MAJOR").parse::<u16>()?;

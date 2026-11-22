@@ -12,6 +12,9 @@
 #include <new>
 #include "battery_ffi.h"
 #include "resource.h"
+// Reuse the proven drawing primitives from NativeDeviceBattery / better-TMAI-usage:
+// DibSurface + premultiplied AlphaBlend, translucent charge bar and brand mark.
+#include "PluginDraw.h"
 
 // The unmodified MIT SDK has intentionally empty default virtual methods.
 #pragma warning(push)
@@ -311,14 +314,57 @@ public:
     // TrafficMonitor caches labels. Keep them stable; users rename them in the host.
     const wchar_t* GetItemLableText() const noexcept override { return label_; }
     const wchar_t* GetItemValueText() const noexcept override { return wide(snapshot().slots[index_].value); }
-    const wchar_t* GetItemValueSampleText() const noexcept override { return L"Demo 100% +"; }
-    bool IsCustomDraw() const noexcept override { return false; }
-    int IsDrawResourceUsageGraph() const noexcept override {
-        return snapshot().slots[index_].percent >= 0 ? 1 : 0;
+    const wchar_t* GetItemValueSampleText() const noexcept override { return L"100%"; }
+    // Custom draw replicates the proven NativeDeviceBattery / AI-usage visual:
+    // brand mark on the left, translucent vertical charge bar filled from the
+    // bottom, and the percentage drawn on top. No standalone overlay.
+    bool IsCustomDraw() const noexcept override { return true; }
+    int GetItemWidth() const noexcept override { return 160; }
+    int GetItemWidthEx(void* hDC) const noexcept override {
+        if (hDC == nullptr) return GetItemWidth();
+        return 160;
     }
-    float GetResourceUsageGraphValue() const noexcept override {
-        const auto percent = snapshot().slots[index_].percent;
-        return percent >= 0 && percent <= 100 ? static_cast<float>(percent) / 100.0F : 0.0F;
+    void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) noexcept override {
+        HDC hdc = static_cast<HDC>(hDC);
+        if (hdc == nullptr || w <= 0 || h <= 0) return;
+
+        const auto& slot = snapshot().slots[index_];
+        int percent = slot.percent;
+        if (percent < 0) percent = 0;
+        if (percent > 100) percent = 100;
+        const bool charging = (slot.flags & WB_CHARGING) != 0;
+        const COLORREF text_color = dark_mode ? RGB(255, 255, 255) : RGB(0, 0, 0);
+        // Charging state uses the brand-green fill; low charge turns crimson,
+        // mirroring the low-battery convention in the AI-usage plugin.
+        const COLORREF fill_color = charging ? RGB(60, 190, 110)
+            : (percent <= 15 ? RGB(220, 70, 70) : RGB(205, 205, 205));
+
+        const int logo_size = h - 2;
+        const RECT logo_rect{x, y, x + logo_size, y + logo_size};
+        DrawLogitechMark(hdc, logo_rect, fill_color);
+
+        const int bar_x = x + logo_size + 4;
+        const int bar_w = w - logo_size - 4;
+        const int bar_h = h - 2;
+        const int bar_y = y + 1;
+        const int fill_h = (bar_h * percent) / 100;
+        if (fill_h > 0 && bar_w > 0) {
+            const RECT fill_rect{bar_x, bar_y + bar_h - fill_h, bar_x + bar_w, bar_y + bar_h};
+            DrawTranslucentRect(hdc, fill_rect, fill_color, 72);
+        }
+
+        wchar_t text[64]{};
+        if (charging) {
+            swprintf_s(text, L"%d%% +", percent);
+        } else {
+            swprintf_s(text, L"%d%%", percent);
+        }
+        const int old_bk = SetBkMode(hdc, TRANSPARENT);
+        const COLORREF old_color = SetTextColor(hdc, text_color);
+        RECT text_rect{bar_x, y, bar_x + bar_w, y + h};
+        DrawTextW(hdc, text, -1, &text_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SetTextColor(hdc, old_color);
+        SetBkMode(hdc, old_bk);
     }
     int OnMouseEvent(MouseEventType type, int, int, void* hwnd, int) noexcept override {
         if (type != MT_DBCLICKED) {
