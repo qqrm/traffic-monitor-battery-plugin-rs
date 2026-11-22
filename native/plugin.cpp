@@ -399,12 +399,13 @@ public:
         const int icon_size = (std::max)(14, (std::min)(20, h - 2));
         const RECT tile_rect{x, y, x + w, y + h};
 
-        // Translucent vertical charge bar fills the whole tile from the bottom.
-        const int bar_h = h - 2;
-        const int bar_y = y + 1;
+        // Translucent charge bar fills the tile from the very bottom pixel up,
+        // matching the lower edge of TM's own items (e.g. HDD/CPU status bar).
+        const int bar_h = h;
+        const int bar_y = y;
         const int fill_h = (bar_h * percent) / 100;
         if (fill_h > 0 && w > 0) {
-            const RECT fill_rect{x + 1, bar_y + bar_h - fill_h, x + w - 1, bar_y + bar_h};
+            const RECT fill_rect{x, bar_y + bar_h - fill_h, x + w, bar_y + bar_h};
             DrawTranslucentRect(hdc, fill_rect, fill_color, 72);
         }
 
