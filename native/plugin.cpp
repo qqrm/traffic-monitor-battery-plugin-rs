@@ -184,8 +184,6 @@ INT_PTR CALLBACK options_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM l
         SetDlgItemTextW(dialog, IDC_HEADING, tr(L"Wireless devices", L"Беспроводные устройства"));
         SetDlgItemTextW(dialog, IDC_REFRESH, tr(L"&Refresh now", L"&Обновить"));
         SetDlgItemTextW(dialog, IDC_RESET, tr(L"Reset device &slots...", L"&Сбросить привязки..."));
-        SetDlgItemTextW(dialog, IDC_PREVIEW,
-            tr(L"&Preview with example devices (demo)", L"&Показать пример устройств (демо)"));
         SetDlgItemTextW(dialog, IDOK, tr(L"&Save", L"&Сохранить"));
         SetDlgItemTextW(dialog, IDCANCEL, tr(L"Cancel", L"Отмена"));
         const auto dpi = static_cast<int>(GetDpiForWindow(dialog));
@@ -200,7 +198,6 @@ INT_PTR CALLBACK options_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM l
             ffi_error(dialog);
         }
         SetDlgItemInt(dialog, IDC_INTERVAL, state->original.poll_interval_secs, FALSE);
-        CheckDlgButton(dialog, IDC_PREVIEW, state->original.preview ? BST_CHECKED : BST_UNCHECKED);
         initialize_list(dialog);
         update_readings(dialog, *state);
         SetTimer(dialog, kDialogTimer, 500, nullptr);
@@ -225,10 +222,8 @@ INT_PTR CALLBACK options_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM l
                 SetFocus(GetDlgItem(dialog, IDC_INTERVAL));
                 return TRUE;
             }
-            WbOptions options{WB_ABI_VERSION, interval,
-                IsDlgButtonChecked(dialog, IDC_PREVIEW) == BST_CHECKED ? 1U : 0U, 0};
-            const bool changed = options.poll_interval_secs != state->original.poll_interval_secs
-                || options.preview != state->original.preview;
+            WbOptions options{WB_ABI_VERSION, interval, state->original.preview, 0};
+            const bool changed = options.poll_interval_secs != state->original.poll_interval_secs;
             if (changed && wb_set_options(&options, sizeof(options)) != 0) {
                 ffi_error(dialog);
                 return TRUE;
@@ -418,39 +413,6 @@ public:
         if (host != nullptr && host->GetAPIVersion() >= 1) {
             language.store(host->GetLanguageId(), std::memory_order_relaxed);
         }
-    }
-    int GetCommandCount() noexcept override { return 3; }
-    const wchar_t* GetCommandName(int index) noexcept override {
-        switch (index) {
-        case 0: return tr(L"Refresh batteries", L"Обновить заряд батарей");
-        case 1: return tr(L"Battery settings...", L"Настройки батарей...");
-        case 2: return tr(L"Preview example devices (demo)", L"Показать пример устройств (демо)");
-        default: return nullptr;
-        }
-    }
-    void OnPluginCommand(int index, void* parent, void*) noexcept override {
-        switch (index) {
-        case 0: wb_refresh(); break;
-        case 1: show_options(parent); break;
-        case 2: {
-            WbOptions options{};
-            if (wb_get_options(&options, sizeof(options)) == 0) {
-                options.preview = options.preview == 0 ? 1U : 0U;
-                if (wb_set_options(&options, sizeof(options)) != 0) {
-                    MessageBoxW(static_cast<HWND>(parent),
-                        tr(L"Could not save preview settings.", L"Не удалось сохранить режим просмотра."),
-                        kTitle, MB_OK | MB_ICONERROR);
-                }
-            }
-            break;
-        }
-        default: break;
-        }
-    }
-    int IsCommandChecked(int index) noexcept override {
-        if (index != 2) { return 0; }
-        WbOptions options{};
-        return wb_get_options(&options, sizeof(options)) == 0 && options.preview != 0 ? 1 : 0;
     }
 private:
     std::array<BatteryItem, WB_SLOT_COUNT> items_{};
