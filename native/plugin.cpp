@@ -134,14 +134,14 @@ void update_readings(HWND dialog, DialogState& state) noexcept {
     state.shown = data;
     HWND list = GetDlgItem(dialog, IDC_READINGS);
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    // Rebuild the list from scratch: only live, assigned, connected devices.
-    // Offline / stale / unassigned slots are not shown to the user.
+    // Rebuild the list from scratch. Show every assigned device (a stable key),
+    // including sleeping/offline ones — the user can uncheck what they don't
+    // need. Empty slots (no key) are never shown, so no BAT1..BAT16 placeholders.
     ListView_DeleteAllItems(list);
     int row = 0;
     for (const auto& slot : data.slots) {
-        const bool live = (slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0
-            && (slot.flags & WB_STALE) == 0 && (slot.flags & WB_CONNECTED) != 0;
-        if (!live) continue;
+        const bool assigned = (slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0;
+        if (!assigned) continue;
         LVITEMW item{};
         item.mask = LVIF_TEXT | LVIF_PARAM;
         item.iItem = row;
@@ -153,7 +153,17 @@ void update_readings(HWND dialog, DialogState& state) noexcept {
         if (inserted < 0) continue;
         ListView_SetCheckState(list, inserted, (slot.flags & WB_HIDDEN) == 0 ? TRUE : FALSE);
         set_cell(list, inserted, 1, wide(slot.value));
-        set_cell(list, inserted, 2, wide(slot.label));
+        const wchar_t* status{};
+        if ((slot.flags & WB_STALE) != 0 || (slot.flags & WB_CONNECTED) == 0) {
+            status = tr(L"Offline", L"Не подключено");
+        } else if ((slot.flags & WB_ASLEEP) != 0) {
+            status = tr(L"Sleeping", L"Спит");
+        } else if ((slot.flags & WB_CHARGING) != 0) {
+            status = tr(L"Charging", L"Заряжается");
+        } else {
+            status = tr(L"Connected", L"Подключено");
+        }
+        set_cell(list, inserted, 2, status);
         ++row;
     }
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
