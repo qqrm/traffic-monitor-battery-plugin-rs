@@ -1,6 +1,6 @@
 //! Pure presentation state: stable slots, honest unknown/offline states, explicit preview.
 use crate::config::{Binding, Config, SLOT_COUNT};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use wireless_battery::device::{DeviceKind, DeviceStatus};
 
 pub const CONNECTED: u32 = 1;
@@ -9,6 +9,7 @@ pub const ASLEEP: u32 = 4;
 pub const STALE: u32 = 8;
 pub const PREVIEW: u32 = 16;
 pub const ASSIGNED: u32 = 32;
+pub const HIDDEN: u32 = 64;
 
 #[derive(Clone, Debug)]
 struct Reading {
@@ -19,6 +20,7 @@ struct Reading {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SlotView {
+    pub key: String,
     pub name: String,
     pub label: String,
     pub value: String,
@@ -34,6 +36,7 @@ pub struct Model {
     pub revision: u64,
     pub error: String,
     preview: bool,
+    hidden: BTreeSet<String>,
     overflow: usize,
 }
 
@@ -49,6 +52,7 @@ impl Model {
             revision: 0,
             error: String::new(),
             preview: config.preview,
+            hidden: config.hidden_keys.iter().cloned().collect(),
             overflow: 0,
         }
     }
@@ -112,6 +116,11 @@ impl Model {
         self.revision = self.revision.saturating_add(1);
     }
 
+    pub fn set_hidden(&mut self, keys: &[String]) {
+        self.hidden = keys.iter().cloned().collect();
+        self.revision = self.revision.saturating_add(1);
+    }
+
     pub fn fail(&mut self, message: impl Into<String>) {
         self.error = message.into();
         for reading in self.readings.values_mut() {
@@ -149,6 +158,9 @@ impl Model {
                 .and_then(|reading| reading.status.percent)
                 .filter(|_| connected && !asleep);
             let mut flags = ASSIGNED;
+            if self.hidden.contains(&binding.key) {
+                flags |= HIDDEN;
+            }
             if connected {
                 flags |= CONNECTED;
             }
@@ -226,6 +238,7 @@ impl Model {
                 text
             });
             SlotView {
+                key: binding.key.clone(),
                 name: format!("Battery {:02} · {}", index + 1, binding.name),
                 label: if self.preview {
                     format!("[Demo] {}", binding.label)

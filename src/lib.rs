@@ -147,6 +147,37 @@ pub unsafe extern "C" fn wb_set_options(input: *const WbOptions, input_size: usi
     })
 }
 
+/// Show or hide one device by its stable key (from WbSlot.key).
+///
+/// # Safety
+/// `key` must point to `key_len` readable UTF-16 code units (excluding the terminator).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wb_set_device_visible(
+    key: *const u16,
+    key_len: usize,
+    visible: u8,
+) -> i32 {
+    boundary(|| {
+        if key.is_null() || key_len == 0 || key_len > 32_767 || visible > 1 {
+            return Err(Error::Invalid("invalid device visibility arguments".into()));
+        }
+        // SAFETY: readable UTF-16 storage of the checked length is the caller's contract.
+        let units = unsafe { std::slice::from_raw_parts(key, key_len) };
+        if units.contains(&0) {
+            return Err(Error::Invalid("device key contains an embedded NUL".into()));
+        }
+        let key = String::from_utf16(units)
+            .map_err(|_| Error::Invalid("device key is not valid UTF-16".into()))?;
+        let mut hidden = global().hidden_keys()?;
+        if visible != 0 {
+            hidden.retain(|existing| existing != &key);
+        } else if !hidden.contains(&key) {
+            hidden.push(key);
+        }
+        global().set_hidden(&hidden)
+    })
+}
+
 /// Clear saved slot assignments only when the user explicitly requests reassignment.
 #[unsafe(no_mangle)]
 pub extern "C" fn wb_reset_bindings() -> i32 {

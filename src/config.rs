@@ -33,6 +33,9 @@ pub struct Config {
     pub poll_interval_secs: u32,
     pub preview: bool,
     pub ignored_devices: String,
+    /// Stable device keys the user unchecked in the options dialog.
+    #[serde(default)]
+    pub hidden_keys: Vec<String>,
     pub bindings: Vec<Option<Binding>>,
 }
 
@@ -43,6 +46,7 @@ impl Default for Config {
             poll_interval_secs: 60,
             preview: false,
             ignored_devices: String::new(),
+            hidden_keys: Vec::new(),
             bindings: vec![None; SLOT_COUNT],
         }
     }
@@ -72,6 +76,14 @@ impl Config {
                 return Err(invalid(
                     "ignored_devices requires hexadecimal VID:PID pairs",
                 ));
+            }
+        }
+        if self.hidden_keys.len() > SLOT_COUNT {
+            return Err(invalid("hidden_keys exceeds the slot count"));
+        }
+        for key in &self.hidden_keys {
+            if key.is_empty() || key.len() > 16_384 || key.contains('\0') {
+                return Err(invalid("invalid hidden device key"));
             }
         }
         let mut keys = BTreeSet::new();

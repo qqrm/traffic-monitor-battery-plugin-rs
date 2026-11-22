@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cwchar>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <new>
 #include "battery_ffi.h"
@@ -112,7 +113,10 @@ void update_readings(HWND dialog, DialogState& state) noexcept {
     for (std::size_t index = 0; index < WB_SLOT_COUNT; ++index) {
         const auto& slot = data.slots[index];
         const auto row = static_cast<int>(index);
-        set_cell(list, row, 1, (slot.flags & WB_ASSIGNED) != 0
+        // Column 0 is the show/hide checkbox: checked unless the device is hidden.
+        const bool assigned = (slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0;
+        ListView_SetCheckState(list, row, assigned && (slot.flags & WB_HIDDEN) == 0 ? TRUE : FALSE);
+        set_cell(list, row, 1, assigned
             ? wide(slot.name) : tr(L"No device assigned", L"Устройство не назначено"));
         set_cell(list, row, 2, wide(slot.value));
         const wchar_t* status{};
@@ -143,9 +147,10 @@ void update_readings(HWND dialog, DialogState& state) noexcept {
 
 void initialize_list(HWND dialog) noexcept {
     HWND list = GetDlgItem(dialog, IDC_READINGS);
-    ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    ListView_SetExtendedListViewStyle(list,
+        LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
     const std::array<const wchar_t*, 4> titles{
-        tr(L"Item", L"Элемент"), tr(L"Device", L"Устройство"),
+        tr(L"Show", L"Показывать"), tr(L"Device", L"Устройство"),
         tr(L"Battery", L"Заряд"), tr(L"Status", L"Состояние")};
     RECT bounds{};
     GetClientRect(list, &bounds);
@@ -228,8 +233,23 @@ INT_PTR CALLBACK options_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM l
                 ffi_error(dialog);
                 return TRUE;
             }
-            EndDialog(dialog, changed || state->action_changed ? ITMPlugin::OR_OPTION_CHANGED
-                                                            : ITMPlugin::OR_OPTION_UNCHANGED);
+            // Persist per-device show/hide choices from the list checkboxes.
+            HWND list = GetDlgItem(dialog, IDC_READINGS);
+            const auto& data = state->shown;
+            bool visibility_changed = false;
+            for (std::size_t index = 0; index < WB_SLOT_COUNT; ++index) {
+                const auto& slot = data.slots[index];
+                if ((slot.flags & WB_ASSIGNED) == 0 || slot.key[0] == 0) continue;
+                const auto was_visible = (slot.flags & WB_HIDDEN) == 0;
+                const auto is_visible = ListView_GetCheckState(list, static_cast<int>(index)) != 0;
+                if (was_visible == is_visible) continue;
+                const std::size_t key_len = wcsnlen_s(wide(slot.key), 256);
+                if (wb_set_device_visible(slot.key, key_len, is_visible ? 1 : 0) == 0) {
+                    visibility_changed = true;
+                }
+            }
+            EndDialog(dialog, changed || visibility_changed || state->action_changed
+                ? ITMPlugin::OR_OPTION_CHANGED : ITMPlugin::OR_OPTION_UNCHANGED);
             return TRUE;
         }
         case IDCANCEL:
@@ -296,41 +316,41 @@ ITMPlugin::OptionReturn show_options(void* parent) noexcept {
                                                  : ITMPlugin::OR_OPTION_UNCHANGED;
 }
 
+// One TrafficMonitor item draws a row of device tiles, mirroring the AI-usage
+// plugin where a single item hosts several lanes. Each visible assigned device
+// becomes one tile: brand mark on the left, translucent vertical charge bar
+// filled from the bottom, and the percent drawn on top.
 class BatteryItem final : public IPluginItem {
 public:
-    void initialize(std::size_t index) noexcept {
-        index_ = index;
-        swprintf_s(id_, L"qqrm.battery.%02zu", index + 1);
-        swprintf_s(name_, L"Battery %zu", index + 1);
-        swprintf_s(label_, L"BAT%zu: ", index + 1);
-    }
-    const wchar_t* GetItemName() const noexcept override { return name_; }
-    const wchar_t* GetItemId() const noexcept override { return id_; }
-    // TrafficMonitor caches labels. Keep them stable; users rename them in the host.
-    const wchar_t* GetItemLableText() const noexcept override { return label_; }
-    const wchar_t* GetItemValueText() const noexcept override { return wide(snapshot().slots[index_].value); }
-    const wchar_t* GetItemValueSampleText() const noexcept override { return L"100%"; }
-    // Custom draw replicates the proven NativeDeviceBattery / AI-usage visual:
-    // brand mark on the left, translucent vertical charge bar filled from the
-    // bottom, and the percentage drawn on top. No standalone overlay.
+    const wchar_t* GetItemName() const noexcept override { return L"Wireless Battery"; }
+    const wchar_t* GetItemId() const noexcept override { return L"qqrm.battery"; }
+    const wchar_t* GetItemLableText() const noexcept override { return L"Battery "; }
+    const wchar_t* GetItemValueText() const noexcept override { return L""; }
+    const wchar_t* GetItemValueSampleText() const noexcept override { return L"100% 100% 100%"; }
     bool IsCustomDraw() const noexcept override { return true; }
-    int GetItemWidth() const noexcept override { return 160; }
+    // A single tile is ~52 px; let TrafficMonitor size the row to the number of
+    // visible devices via GetItemWidthEx measured from the current snapshot.
+    int GetItemWidth() const noexcept override { return 52; }
     int GetItemWidthEx(void* hDC) const noexcept override {
-        if (hDC == nullptr) return GetItemWidth();
-        return 160;
+        (void)hDC;
+        const auto& data = snapshot();
+        std::size_t visible = 0;
+        for (const auto& slot : data.slots) {
+            if ((slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0) {
+                ++visible;
+            }
+        }
+        if (visible == 0) visible = 1;
+        const std::size_t width = visible * 52;
+        return width > static_cast<std::size_t>((std::numeric_limits<int>::max)())
+            ? (std::numeric_limits<int>::max)() : static_cast<int>(width);
     }
-    void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) noexcept override {
-        HDC hdc = static_cast<HDC>(hDC);
-        if (hdc == nullptr || w <= 0 || h <= 0) return;
-
-        const auto& slot = snapshot().slots[index_];
+    void DrawTile(HDC hdc, const WbSlot& slot, int x, int y, int w, int h, bool dark_mode) const noexcept {
         int percent = slot.percent;
         if (percent < 0) percent = 0;
         if (percent > 100) percent = 100;
         const bool charging = (slot.flags & WB_CHARGING) != 0;
         const COLORREF text_color = dark_mode ? RGB(255, 255, 255) : RGB(0, 0, 0);
-        // Charging state uses the brand-green fill; low charge turns crimson,
-        // mirroring the low-battery convention in the AI-usage plugin.
         const COLORREF fill_color = charging ? RGB(60, 190, 110)
             : (percent <= 15 ? RGB(220, 70, 70) : RGB(205, 205, 205));
 
@@ -338,8 +358,8 @@ public:
         const RECT logo_rect{x, y, x + logo_size, y + logo_size};
         DrawLogitechMark(hdc, logo_rect, fill_color);
 
-        const int bar_x = x + logo_size + 4;
-        const int bar_w = w - logo_size - 4;
+        const int bar_x = x + logo_size + 2;
+        const int bar_w = w - logo_size - 2;
         const int bar_h = h - 2;
         const int bar_y = y + 1;
         const int fill_h = (bar_h * percent) / 100;
@@ -348,12 +368,8 @@ public:
             DrawTranslucentRect(hdc, fill_rect, fill_color, 72);
         }
 
-        wchar_t text[64]{};
-        if (charging) {
-            swprintf_s(text, L"%d%% +", percent);
-        } else {
-            swprintf_s(text, L"%d%%", percent);
-        }
+        wchar_t text[32]{};
+        swprintf_s(text, charging ? L"%d%% +" : L"%d%%", percent);
         const int old_bk = SetBkMode(hdc, TRANSPARENT);
         const COLORREF old_color = SetTextColor(hdc, text_color);
         RECT text_rect{bar_x, y, bar_x + bar_w, y + h};
@@ -361,30 +377,34 @@ public:
         SetTextColor(hdc, old_color);
         SetBkMode(hdc, old_bk);
     }
-    int OnMouseEvent(MouseEventType type, int, int, void* hwnd, int) noexcept override {
-        if (type != MT_DBCLICKED) {
-            return 0;
+    void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) noexcept override {
+        HDC hdc = static_cast<HDC>(hDC);
+        if (hdc == nullptr || w <= 0 || h <= 0) return;
+        const auto& data = snapshot();
+        std::size_t visible = 0;
+        for (const auto& slot : data.slots) {
+            if ((slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0) ++visible;
         }
+        if (visible == 0) visible = 1;
+        const int tile_w = w / static_cast<int>(visible);
+        int tile_index = 0;
+        for (const auto& slot : data.slots) {
+            if ((slot.flags & WB_ASSIGNED) == 0 || slot.key[0] == 0) continue;
+            DrawTile(hdc, slot, x + tile_index * tile_w, y, tile_w, h, dark_mode);
+            ++tile_index;
+        }
+    }
+    int OnMouseEvent(MouseEventType type, int, int, void* hwnd, int) noexcept override {
+        if (type != MT_DBCLICKED) return 0;
         show_options(hwnd);
         return 1;
     }
-private:
-    std::size_t index_{};
-    wchar_t id_[32]{};
-    wchar_t name_[32]{};
-    wchar_t label_[32]{};
 };
 
 class BatteryPlugin final : public ITMPlugin {
 public:
-    BatteryPlugin() noexcept {
-        for (std::size_t index = 0; index < items_.size(); ++index) {
-            items_[index].initialize(index);
-        }
-    }
     IPluginItem* GetItem(int index) noexcept override {
-        return index >= 0 && static_cast<std::size_t>(index) < items_.size()
-            ? &items_[static_cast<std::size_t>(index)] : nullptr;
+        return index == 0 ? &item_ : nullptr;
     }
     void DataRequired() noexcept override { wb_tick(); }
     OptionReturn ShowOptionsDialog(void* parent) noexcept override { return show_options(parent); }
@@ -415,7 +435,7 @@ public:
         }
     }
 private:
-    std::array<BatteryItem, WB_SLOT_COUNT> items_{};
+    BatteryItem item_{};
 };
 }
 
