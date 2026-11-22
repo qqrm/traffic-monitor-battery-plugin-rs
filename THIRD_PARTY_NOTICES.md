@@ -4,7 +4,7 @@
 
 `native/DeviceMarkAssets.h` contains 32x32 alpha masks rasterized from the
 **ISC-licensed** [Lucide](https://github.com/lucide-icons/lucide) icon set:
-`mouse`, `keyboard`, `headphones`, `gamepad-2` and `battery-charging`.
+`mouse`, `keyboard`, `headphones`, `gamepad-2`, `battery-charging` and `zap`.
 Copyright (c) 2026 Lucide Icons and Contributors. `headphones` and `mouse`
 are derived from the Feather project (MIT, Copyright (c) 2013-present Cole
 Bemis). Permission to use, copy, modify and distribute these icons is granted

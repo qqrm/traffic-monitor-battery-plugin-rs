@@ -18,6 +18,7 @@
 // DibSurface + premultiplied AlphaBlend, translucent charge bar and brand mark.
 #include "PluginDraw.h"
 #include "DeviceMarkAssets.h"
+#include "ZapMark.h"
 
 // The unmodified MIT SDK has intentionally empty default virtual methods.
 #pragma warning(push)
@@ -402,31 +403,27 @@ public:
             DrawTranslucentRect(hdc, fill_rect, fill_color, 72);
         }
 
-        // Device-type icon always on the left (never replaced by the charging
-        // glyph), then the bare percentage inside the translucent block.
+        // Device-type icon always on the left. While charging, a small green
+        // lightning bolt is drawn on top of it - no extra tile width needed.
         const int icon_top = tile_rect.top + (std::max)(0, (h - icon_size) / 2);
         const RECT icon_rect{x + padding, icon_top, x + padding + icon_size, icon_top + icon_size};
         DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind), fill_color);
+        if (charging) {
+            const int bolt = (std::max)(6, icon_size / 2);
+            const RECT bolt_rect{icon_rect.right - bolt, icon_rect.bottom - bolt,
+                icon_rect.right, icon_rect.bottom};
+            DrawDeviceMark(hdc, bolt_rect, ZAP_MARK_ALPHA, RGB(60, 190, 110));
+        }
 
-        // Reserve room on the right for the charging indicator when active.
-        const int charge_icon = charging ? (std::max)(10, (std::min)(12, h - padding * 2)) : 0;
+        // Bare percentage centered in the space right of the device icon.
         wchar_t text[32]{};
         swprintf_s(text, L"%d%%", percent);
         const int old_bk = SetBkMode(hdc, TRANSPARENT);
         const COLORREF old_color = SetTextColor(hdc, text_color);
-        RECT text_rect{x + padding + icon_size + gap, y,
-            x + w - padding - (charge_icon != 0 ? charge_icon + gap : 0), y + h};
+        RECT text_rect{x + padding + icon_size + gap, y, x + w - padding, y + h};
         DrawTextW(hdc, text, -1, &text_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SetTextColor(hdc, old_color);
         SetBkMode(hdc, old_bk);
-
-        // Charging indicator on the right edge, only while actually charging.
-        if (charging) {
-            const RECT charge_rect{x + w - padding - charge_icon, icon_top,
-                x + w - padding, icon_top + charge_icon};
-            DrawDeviceMark(hdc, charge_rect, BATTERY_CHARGING_MARK_ALPHA,
-                RGB(60, 190, 110));
-        }
     }
     void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) noexcept override {
         HDC hdc = static_cast<HDC>(hDC);
