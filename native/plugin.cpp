@@ -228,6 +228,8 @@ INT_PTR CALLBACK options_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM l
             ffi_error(dialog);
         }
         SetDlgItemInt(dialog, IDC_INTERVAL, state->original.poll_interval_secs, FALSE);
+        CheckDlgButton(dialog, IDC_SHOW_PERCENT,
+            state->original.show_percent != 0 ? BST_CHECKED : BST_UNCHECKED);
         initialize_list(dialog);
         update_readings(dialog, *state);
         SetTimer(dialog, kDialogTimer, 500, nullptr);
@@ -252,8 +254,10 @@ INT_PTR CALLBACK options_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM l
                 SetFocus(GetDlgItem(dialog, IDC_INTERVAL));
                 return TRUE;
             }
-            WbOptions options{WB_ABI_VERSION, interval, state->original.preview, 0};
-            const bool changed = options.poll_interval_secs != state->original.poll_interval_secs;
+            WbOptions options{WB_ABI_VERSION, interval, state->original.preview,
+                IsDlgButtonChecked(dialog, IDC_SHOW_PERCENT) == BST_CHECKED ? 1U : 0U};
+            const bool changed = options.poll_interval_secs != state->original.poll_interval_secs
+                || options.show_percent != state->original.show_percent;
             if (changed && wb_set_options(&options, sizeof(options)) != 0) {
                 ffi_error(dialog);
                 return TRUE;
@@ -391,7 +395,7 @@ public:
         // optional charging icon on the right. Keep the whole item narrow.
         const int padding = 2;
         const int gap = 2;
-        const int icon_size = (std::max)(10, (std::min)(12, h - padding * 2));
+        const int icon_size = (std::max)(12, (std::min)(16, h - padding * 2));
         const RECT tile_rect{x, y, x + w, y + h};
 
         // Translucent vertical charge bar fills the whole tile from the bottom.
@@ -406,7 +410,9 @@ public:
         // Device-type icon always on the left. While charging, a small green
         // lightning bolt is drawn on top of it - no extra tile width needed.
         const int icon_top = tile_rect.top + (std::max)(0, (h - icon_size) / 2);
-        const RECT icon_rect{x + padding, icon_top, x + padding + icon_size, icon_top + icon_size};
+        const bool show_percent_flag = (slot.flags & WB_SHOW_PERCENT) != 0;
+        const int icon_left = show_percent_flag ? x + padding : x + (w - icon_size) / 2;
+        const RECT icon_rect{icon_left, icon_top, icon_left + icon_size, icon_top + icon_size};
         DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind), fill_color);
         if (charging) {
             const int bolt = (std::max)(6, icon_size / 2);
@@ -415,15 +421,18 @@ public:
             DrawDeviceMark(hdc, bolt_rect, ZAP_MARK_ALPHA, RGB(60, 190, 110));
         }
 
-        // Bare percentage centered in the space right of the device icon.
-        wchar_t text[32]{};
-        swprintf_s(text, L"%d%%", percent);
-        const int old_bk = SetBkMode(hdc, TRANSPARENT);
-        const COLORREF old_color = SetTextColor(hdc, text_color);
-        RECT text_rect{x + padding + icon_size + gap, y, x + w - padding, y + h};
-        DrawTextW(hdc, text, -1, &text_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        SetTextColor(hdc, old_color);
-        SetBkMode(hdc, old_bk);
+        // Percent text only when the user enabled it; otherwise the icon alone
+        // is centered in the tile and the percentage is conveyed by the bar.
+        if (show_percent_flag) {
+            wchar_t text[32]{};
+            swprintf_s(text, L"%d%%", percent);
+            const int old_bk = SetBkMode(hdc, TRANSPARENT);
+            const COLORREF old_color = SetTextColor(hdc, text_color);
+            RECT text_rect{x + padding + icon_size + gap, y, x + w - padding, y + h};
+            DrawTextW(hdc, text, -1, &text_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SetTextColor(hdc, old_color);
+            SetBkMode(hdc, old_bk);
+        }
     }
     void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) noexcept override {
         HDC hdc = static_cast<HDC>(hDC);

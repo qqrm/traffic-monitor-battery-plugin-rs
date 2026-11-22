@@ -77,7 +77,8 @@ pub struct WbOptions {
     pub abi_version: u32,
     pub poll_interval_secs: u32,
     pub preview: u32,
-    pub reserved: u32,
+    /// 1 = draw the percent text inside each tile, 0 = icon only.
+    pub show_percent: u32,
 }
 
 impl Default for WbOptions {
@@ -86,7 +87,7 @@ impl Default for WbOptions {
             abi_version: ABI_VERSION,
             poll_interval_secs: 60,
             preview: 0,
-            reserved: 0,
+            show_percent: 0,
         }
     }
 }

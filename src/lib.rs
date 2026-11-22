@@ -138,7 +138,7 @@ pub unsafe extern "C" fn wb_set_options(input: *const WbOptions, input_size: usi
         }
         // SAFETY: readable storage of the checked size is the caller's contract.
         let options = unsafe { input.read() };
-        if options.abi_version != ABI_VERSION || options.preview > 1 || options.reserved != 0 {
+        if options.abi_version != ABI_VERSION || options.preview > 1 || options.show_percent > 1 {
             return Err(Error::Invalid(
                 "unsupported options ABI or option flags".into(),
             ));

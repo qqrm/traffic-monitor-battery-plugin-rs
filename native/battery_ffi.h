@@ -14,6 +14,7 @@ inline constexpr std::uint32_t WB_STALE = 8;
 inline constexpr std::uint32_t WB_PREVIEW = 16;
 inline constexpr std::uint32_t WB_ASSIGNED = 32;
 inline constexpr std::uint32_t WB_HIDDEN = 64;
+inline constexpr std::uint32_t WB_SHOW_PERCENT = 128;
 
 struct WbSlot {
     std::uint16_t key[256];  // stable device identity for per-device show/hide
@@ -39,7 +40,7 @@ struct WbOptions {
     std::uint32_t abi_version;
     std::uint32_t poll_interval_secs;
     std::uint32_t preview;
-    std::uint32_t reserved;
+    std::uint32_t show_percent;
 };
 
 static_assert(sizeof(wchar_t) == sizeof(std::uint16_t));

@@ -32,6 +32,9 @@ pub struct Config {
     pub schema_version: u32,
     pub poll_interval_secs: u32,
     pub preview: bool,
+    /// Draw the percent text inside each tile; when false the tile is icon-only.
+    #[serde(default)]
+    pub show_percent: bool,
     pub ignored_devices: String,
     /// Stable device keys the user unchecked in the options dialog.
     #[serde(default)]
@@ -45,6 +48,7 @@ impl Default for Config {
             schema_version: 1,
             poll_interval_secs: 60,
             preview: false,
+            show_percent: false,
             ignored_devices: String::new(),
             hidden_keys: Vec::new(),
             bindings: vec![None; SLOT_COUNT],

@@ -164,6 +164,7 @@ impl Runtime {
         Ok(WbOptions {
             poll_interval_secs: state.config.poll_interval_secs,
             preview: u32::from(state.config.preview),
+            show_percent: u32::from(state.config.show_percent),
             ..WbOptions::default()
         })
     }
@@ -204,6 +205,7 @@ impl Runtime {
         let old_preview = config.preview;
         config.poll_interval_secs = options.poll_interval_secs;
         config.preview = options.preview != 0;
+        config.show_percent = options.show_percent != 0;
         config
             .validate()
             .map_err(|error| Error::Invalid(error.to_string()))?;
@@ -494,7 +496,7 @@ mod tests {
                 abi_version: ABI_VERSION,
                 poll_interval_secs: 30,
                 preview: 1,
-                reserved: 0,
+                show_percent: 0,
             })
             .unwrap();
         assert_eq!(runtime.snapshot().slots[0].percent, 72);

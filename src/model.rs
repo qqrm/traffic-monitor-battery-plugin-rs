@@ -10,6 +10,7 @@ pub const STALE: u32 = 8;
 pub const PREVIEW: u32 = 16;
 pub const ASSIGNED: u32 = 32;
 pub const HIDDEN: u32 = 64;
+pub const SHOW_PERCENT: u32 = 128;
 
 #[derive(Clone, Debug)]
 struct Reading {
@@ -37,6 +38,7 @@ pub struct Model {
     pub revision: u64,
     pub error: String,
     preview: bool,
+    show_percent: bool,
     hidden: BTreeSet<String>,
     overflow: usize,
 }
@@ -53,6 +55,7 @@ impl Model {
             revision: 0,
             error: String::new(),
             preview: config.preview,
+            show_percent: config.show_percent,
             hidden: config.hidden_keys.iter().cloned().collect(),
             overflow: 0,
         }
@@ -159,6 +162,9 @@ impl Model {
                 .and_then(|reading| reading.status.percent)
                 .filter(|_| connected && !asleep);
             let mut flags = ASSIGNED;
+            if self.show_percent {
+                flags |= SHOW_PERCENT;
+            }
             if self.hidden.contains(&binding.key) {
                 flags |= HIDDEN;
             }
