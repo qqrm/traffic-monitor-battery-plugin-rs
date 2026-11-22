@@ -8,7 +8,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "native/PluginDraw.h",
         "native/LogitechMark.h",
         "native/DeviceMarkAssets.h",
-        "native/ZapMark.h",
         "native/vendor/PluginInterface.h",
     ] {
         println!("cargo:rerun-if-changed={path}");

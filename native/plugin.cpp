@@ -18,7 +18,6 @@
 // DibSurface + premultiplied AlphaBlend, translucent charge bar and brand mark.
 #include "PluginDraw.h"
 #include "DeviceMarkAssets.h"
-#include "ZapMark.h"
 
 // The unmodified MIT SDK has intentionally empty default virtual methods.
 #pragma warning(push)
@@ -393,9 +392,11 @@ public:
 
         // Compact tile: device icon on the left, fixed short percent text,
         // optional charging icon on the right. Keep the whole item narrow.
-        const int padding = 2;
+        const int padding = 1;
         const int gap = 2;
-        const int icon_size = (std::max)(12, (std::min)(16, h - padding * 2));
+        // Use almost the full item height for the icon so it stays legible in
+        // the two-row taskbar layout (each row gets m_window_height / 2).
+        const int icon_size = (std::max)(14, (std::min)(20, h - 2));
         const RECT tile_rect{x, y, x + w, y + h};
 
         // Translucent vertical charge bar fills the whole tile from the bottom.
@@ -414,12 +415,7 @@ public:
         const int icon_left = show_percent_flag ? x + padding : x + (w - icon_size) / 2;
         const RECT icon_rect{icon_left, icon_top, icon_left + icon_size, icon_top + icon_size};
         DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind), fill_color);
-        if (charging) {
-            const int bolt = (std::max)(6, icon_size / 2);
-            const RECT bolt_rect{icon_rect.right - bolt, icon_rect.bottom - bolt,
-                icon_rect.right, icon_rect.bottom};
-            DrawDeviceMark(hdc, bolt_rect, ZAP_MARK_ALPHA, RGB(60, 190, 110));
-        }
+        // Charging is conveyed by the green fill colour, no extra glyph.
 
         // Percent text only when the user enabled it; otherwise the icon alone
         // is centered in the tile and the percentage is conveyed by the bar.
