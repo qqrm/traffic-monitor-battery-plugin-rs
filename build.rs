@@ -7,6 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "native/plugin.rc",
         "native/PluginDraw.h",
         "native/LogitechMark.h",
+        "native/DeviceMarkAssets.h",
         "native/vendor/PluginInterface.h",
     ] {
         println!("cargo:rerun-if-changed={path}");

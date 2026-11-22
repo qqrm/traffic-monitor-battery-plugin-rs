@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <type_traits>
 
-inline constexpr std::uint32_t WB_ABI_VERSION = 2;
+inline constexpr std::uint32_t WB_ABI_VERSION = 3;
 inline constexpr std::size_t WB_SLOT_COUNT = 16;
 inline constexpr std::uint32_t WB_CONNECTED = 1;
 inline constexpr std::uint32_t WB_CHARGING = 2;
@@ -22,6 +22,8 @@ struct WbSlot {
     std::uint16_t value[48];
     std::int32_t percent;
     std::uint32_t flags;
+    // DeviceKind: 0 unknown, 1 mouse, 2 headset, 3 keyboard, 4 gamepad, 5 phone.
+    std::uint32_t kind;
 };
 
 struct WbSnapshot {
@@ -42,9 +44,9 @@ struct WbOptions {
 
 static_assert(sizeof(wchar_t) == sizeof(std::uint16_t));
 static_assert(std::is_standard_layout_v<WbSnapshot>);
-static_assert(sizeof(WbSlot) == 1000);   // 256+128+64+48 UTF-16 units + i32 + u32
+static_assert(sizeof(WbSlot) == 1004);   // 256+128+64+48 UTF-16 units + i32 + u32 + u32 kind
 static_assert(offsetof(WbSnapshot, slots) == 16);
-static_assert(sizeof(WbSnapshot) == 25232);
+static_assert(sizeof(WbSnapshot) == 25296);
 static_assert(sizeof(WbOptions) == 16);
 
 // UTF-16 arrays are always NUL terminated after a successful copy. All functions

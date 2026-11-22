@@ -1,5 +1,19 @@
 # Third-party notices and source provenance
 
+## Device-type icons (Lucide)
+
+`native/DeviceMarkAssets.h` contains 32x32 alpha masks rasterized from the
+**ISC-licensed** [Lucide](https://github.com/lucide-icons/lucide) icon set:
+`mouse`, `keyboard`, `headphones`, `gamepad-2` and `battery-charging`.
+Copyright (c) 2026 Lucide Icons and Contributors. `headphones` and `mouse`
+are derived from the Feather project (MIT, Copyright (c) 2013-present Cole
+Bemis). Permission to use, copy, modify and distribute these icons is granted
+provided the copyright and permission notices appear in all copies; the full
+Lucide ISC license and included Feather MIT notice are reproduced in
+[LICENSES/Lucide-ISC.txt](LICENSES/Lucide-ISC.txt). No GDI+ lifetime is kept in
+the DLL; masks are pre-rasterized and drawn with the same DibSurface/AlphaBlend
+primitive reused from the AI-usage plugin.
+
 ## Wireless Device Battery Monitor and Rust protocol engine
 
 The wireless protocol implementations derive from

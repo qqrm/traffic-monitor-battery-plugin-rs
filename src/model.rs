@@ -26,6 +26,7 @@ pub struct SlotView {
     pub value: String,
     pub percent: Option<u8>,
     pub flags: u32,
+    pub kind: u32,
     pub detail: String,
 }
 
@@ -239,6 +240,7 @@ impl Model {
             });
             SlotView {
                 key: binding.key.clone(),
+                kind: binding.kind as u32,
                 name: format!("Battery {:02} · {}", index + 1, binding.name),
                 label: if self.preview {
                     format!("[Demo] {}", binding.label)

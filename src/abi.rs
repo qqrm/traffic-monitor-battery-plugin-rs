@@ -1,7 +1,7 @@
 //! Copy-only C ABI. The adapter never receives pointers to mutable Rust-owned strings.
 use crate::{config::SLOT_COUNT, model::SlotView};
 
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -13,6 +13,8 @@ pub struct WbSlot {
     pub value: [u16; 48],
     pub percent: i32,
     pub flags: u32,
+    // DeviceKind as u8: 1 mouse, 2 headset, 3 keyboard, 4 gamepad (0 unknown).
+    pub kind: u32,
 }
 
 impl Default for WbSlot {
@@ -24,6 +26,7 @@ impl Default for WbSlot {
             value: [0; 48],
             percent: -1,
             flags: 0,
+            kind: 0,
         }
     }
 }
@@ -33,6 +36,7 @@ impl From<&SlotView> for WbSlot {
         let mut slot = Self {
             percent: view.percent.map_or(-1, i32::from),
             flags: view.flags,
+            kind: view.kind,
             ..Self::default()
         };
         write_text(&mut slot.key, &view.key);
@@ -114,11 +118,11 @@ mod tests {
 
     #[test]
     fn abi_layout_is_fixed_and_matches_the_cpp_header() {
-        assert_eq!(std::mem::size_of::<WbSlot>(), 1000);
-        assert_eq!(std::mem::size_of::<WbSnapshot>(), 25_232);
+        assert_eq!(std::mem::size_of::<WbSlot>(), 1004);
+        assert_eq!(std::mem::size_of::<WbSnapshot>(), 25_296);
         assert_eq!(std::mem::size_of::<WbOptions>(), 16);
         assert_eq!(std::mem::offset_of!(WbSnapshot, slots), 16);
-        assert_eq!(std::mem::offset_of!(WbSnapshot, tooltip), 16_016);
+        assert_eq!(std::mem::offset_of!(WbSnapshot, tooltip), 16_080);
     }
 
     #[test]

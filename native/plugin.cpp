@@ -16,6 +16,7 @@
 // Reuse the proven drawing primitives from NativeDeviceBattery / better-TMAI-usage:
 // DibSurface + premultiplied AlphaBlend, translucent charge bar and brand mark.
 #include "PluginDraw.h"
+#include "DeviceMarkAssets.h"
 
 // The unmodified MIT SDK has intentionally empty default virtual methods.
 #pragma warning(push)
@@ -73,6 +74,29 @@ const WbSnapshot& snapshot() noexcept {
 
 const wchar_t* wide(const std::uint16_t* value) noexcept {
     return reinterpret_cast<const wchar_t*>(value);
+}
+
+// Pick a Lucide device-type alpha mask. Charging uses the battery-charging
+// glyph; otherwise the glyph reflects DeviceKind (mouse/headset/keyboard/gamepad).
+const std::uint8_t* device_mark(std::uint32_t kind, bool charging) noexcept {
+    if (charging) return BATTERY_CHARGING_MARK_ALPHA;
+    switch (kind) {
+    case 1: return MOUSE_MARK_ALPHA;
+    case 2: return HEADPHONES_MARK_ALPHA;
+    case 3: return KEYBOARD_MARK_ALPHA;
+    case 4: return GAMEPAD_MARK_ALPHA;
+    default: return MOUSE_MARK_ALPHA;
+    }
+}
+
+void DrawDeviceMark(HDC hdc, const RECT& rect, const std::uint8_t* alpha, COLORREF color) noexcept {
+    if (hdc == nullptr || rect.left >= rect.right || rect.top >= rect.bottom || alpha == nullptr) return;
+    DibSurface surface(hdc, DEVICE_MARK_SIZE, DEVICE_MARK_SIZE);
+    if (!surface.IsValid()) return;
+    for (int i = 0; i < DEVICE_MARK_SIZE * DEVICE_MARK_SIZE; ++i) {
+        surface.Pixels()[i] = PremultipliedPixel(color, alpha[i]);
+    }
+    BlendSurface(hdc, rect, surface);
 }
 
 struct DialogState {
@@ -330,7 +354,7 @@ public:
     bool IsCustomDraw() const noexcept override { return true; }
     // A single tile is ~52 px; let TrafficMonitor size the row to the number of
     // visible devices via GetItemWidthEx measured from the current snapshot.
-    int GetItemWidth() const noexcept override { return 52; }
+    int GetItemWidth() const noexcept override { return 64; }
     int GetItemWidthEx(void* hDC) const noexcept override {
         (void)hDC;
         const auto& data = snapshot();
@@ -341,7 +365,7 @@ public:
             }
         }
         if (visible == 0) visible = 1;
-        const std::size_t width = visible * 52;
+        const std::size_t width = visible * 64;
         return width > static_cast<std::size_t>((std::numeric_limits<int>::max)())
             ? (std::numeric_limits<int>::max)() : static_cast<int>(width);
     }
@@ -354,26 +378,34 @@ public:
         const COLORREF fill_color = charging ? RGB(60, 190, 110)
             : (percent <= 15 ? RGB(220, 70, 70) : RGB(205, 205, 205));
 
-        const int logo_size = h - 2;
-        const RECT logo_rect{x, y, x + logo_size, y + logo_size};
-        DrawLogitechMark(hdc, logo_rect, fill_color);
+        // Same metrics as DrawUsageItem in the AI-usage plugin: padding=3,
+        // gap=4 and an icon clamped to 10..14 px.
+        const int padding = 3;
+        const int gap = 4;
+        const int icon_size = (std::max)(10, (std::min)(14, h - padding * 2));
+        const RECT tile_rect{x, y, x + w, y + h};
 
-        const int bar_x = x + logo_size + 2;
-        const int bar_w = w - logo_size - 2;
+        // Translucent vertical charge bar fills the whole tile from the bottom.
         const int bar_h = h - 2;
         const int bar_y = y + 1;
         const int fill_h = (bar_h * percent) / 100;
-        if (fill_h > 0 && bar_w > 0) {
-            const RECT fill_rect{bar_x, bar_y + bar_h - fill_h, bar_x + bar_w, bar_y + bar_h};
+        if (fill_h > 0 && w > 0) {
+            const RECT fill_rect{x + 1, bar_y + bar_h - fill_h, x + w - 1, bar_y + bar_h};
             DrawTranslucentRect(hdc, fill_rect, fill_color, 72);
         }
+
+        // Device-type icon (or battery-charging while charging), then the
+        // percentage text — both drawn inside the translucent block.
+        const int icon_top = tile_rect.top + (std::max)(0, (h - icon_size) / 2);
+        const RECT icon_rect{x + padding, icon_top, x + padding + icon_size, icon_top + icon_size};
+        DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind, charging), fill_color);
 
         wchar_t text[32]{};
         swprintf_s(text, charging ? L"%d%% +" : L"%d%%", percent);
         const int old_bk = SetBkMode(hdc, TRANSPARENT);
         const COLORREF old_color = SetTextColor(hdc, text_color);
-        RECT text_rect{bar_x, y, bar_x + bar_w, y + h};
-        DrawTextW(hdc, text, -1, &text_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        RECT text_rect{x + padding + icon_size + gap, y, x + w - padding, y + h};
+        DrawTextW(hdc, text, -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SetTextColor(hdc, old_color);
         SetBkMode(hdc, old_bk);
     }
