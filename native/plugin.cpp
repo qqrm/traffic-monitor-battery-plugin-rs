@@ -32,6 +32,9 @@ namespace {
 constexpr wchar_t kTitle[] = L"Wireless Battery - TrafficMonitor";
 constexpr UINT_PTR kDialogTimer = 1;
 std::atomic<unsigned short> language{0};
+// TrafficMonitor sends its own value-text colour (white in the default dark
+// theme). Icons use it so they look as crisp and bright as CPU/HDD text.
+std::atomic<std::uint32_t> value_text_color{RGB(255, 255, 255)};
 const int module_anchor = 0;
 
 bool russian() noexcept {
@@ -382,12 +385,15 @@ public:
             ? (std::numeric_limits<int>::max)() : static_cast<int>(width);
     }
     void DrawTile(HDC hdc, const WbSlot& slot, int x, int y, int w, int h,
-        bool dark_mode, bool has_left_neighbor, bool has_right_neighbor) const noexcept {
+        bool /*dark_mode*/, bool has_left_neighbor, bool has_right_neighbor) const noexcept {
         int percent = slot.percent;
         if (percent < 0) percent = 0;
         if (percent > 100) percent = 100;
         const bool charging = (slot.flags & WB_CHARGING) != 0;
-        const COLORREF text_color = dark_mode ? RGB(255, 255, 255) : RGB(0, 0, 0);
+        // Use TrafficMonitor's own text colour so icons are as bright and crisp
+        // as the CPU/HDD labels; keep the charge colour only for the bar fill.
+        const COLORREF text_color = static_cast<COLORREF>(
+            value_text_color.load(std::memory_order_relaxed));
         const COLORREF fill_color = charging ? RGB(60, 190, 110)
             : (percent <= 15 ? RGB(220, 70, 70) : RGB(205, 205, 205));
 
@@ -421,7 +427,7 @@ public:
         const bool show_percent_flag = (slot.flags & WB_SHOW_PERCENT) != 0;
         const int icon_left = show_percent_flag ? x + padding : x + (w - icon_size) / 2;
         const RECT icon_rect{icon_left, icon_top, icon_left + icon_size, icon_top + icon_size};
-        DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind), fill_color);
+        DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind), text_color);
         // Charging is conveyed by the green fill colour, no extra glyph.
 
         // Percent text only when the user enabled it; otherwise the icon alone
@@ -484,7 +490,18 @@ public:
     }
     const wchar_t* GetTooltipInfo() noexcept override { return wide(snapshot().tooltip); }
     void OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* data) noexcept override {
-        if (index != EI_CONFIG_DIR || data == nullptr) {
+        if (data == nullptr) {
+            return;
+        }
+        if (index == EI_VALUE_TEXT_COLOR || index == EI_LABEL_TEXT_COLOR) {
+            const auto parsed = std::wcstoul(data, nullptr, 10);
+            if (parsed <= 0xFFFFFFU) {
+                value_text_color.store(static_cast<std::uint32_t>(parsed),
+                    std::memory_order_relaxed);
+            }
+            return;
+        }
+        if (index != EI_CONFIG_DIR) {
             return;
         }
         const auto length = wcsnlen_s(data, 32768);
