@@ -381,7 +381,8 @@ public:
         return width > static_cast<std::size_t>((std::numeric_limits<int>::max)())
             ? (std::numeric_limits<int>::max)() : static_cast<int>(width);
     }
-    void DrawTile(HDC hdc, const WbSlot& slot, int x, int y, int w, int h, bool dark_mode) const noexcept {
+    void DrawTile(HDC hdc, const WbSlot& slot, int x, int y, int w, int h,
+        bool dark_mode, bool has_left_neighbor, bool has_right_neighbor) const noexcept {
         int percent = slot.percent;
         if (percent < 0) percent = 0;
         if (percent > 100) percent = 100;
@@ -404,8 +405,13 @@ public:
         const int bar_h = h;
         const int bar_y = y;
         const int fill_h = (bar_h * percent) / 100;
-        if (fill_h > 0 && w > 0) {
-            const RECT fill_rect{x, bar_y + bar_h - fill_h, x + w, bar_y + bar_h};
+        // Gap only on the side that has a neighbouring tile; the first and last
+        // tiles keep their fill flush with the item's outer edge.
+        const int inset_left = has_left_neighbor ? 2 : 0;
+        const int inset_right = has_right_neighbor ? 2 : 0;
+        if (fill_h > 0 && w > inset_left + inset_right) {
+            const RECT fill_rect{x + inset_left, bar_y + bar_h - fill_h,
+                x + w - inset_right, bar_y + bar_h};
             DrawTranslucentRect(hdc, fill_rect, fill_color, 72);
         }
 
@@ -444,7 +450,10 @@ public:
         int tile_index = 0;
         for (const auto& slot : data.slots) {
             if ((slot.flags & WB_ASSIGNED) == 0 || slot.key[0] == 0) continue;
-            DrawTile(hdc, slot, x + tile_index * tile_w, y, tile_w, h, dark_mode);
+            const bool has_left = tile_index > 0;
+            const bool has_right = tile_index + 1 < static_cast<int>(visible);
+            DrawTile(hdc, slot, x + tile_index * tile_w, y, tile_w, h,
+                dark_mode, has_left, has_right);
             ++tile_index;
         }
     }
