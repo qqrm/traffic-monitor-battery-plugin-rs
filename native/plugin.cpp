@@ -407,8 +407,8 @@ public:
         const int fill_h = (bar_h * percent) / 100;
         // Gap only on the side that has a neighbouring tile; the first and last
         // tiles keep their fill flush with the item's outer edge.
-        const int inset_left = has_left_neighbor ? 2 : 0;
-        const int inset_right = has_right_neighbor ? 2 : 0;
+        const int inset_left = has_left_neighbor ? 1 : 0;
+        const int inset_right = has_right_neighbor ? 1 : 0;
         if (fill_h > 0 && w > inset_left + inset_right) {
             const RECT fill_rect{x + inset_left, bar_y + bar_h - fill_h,
                 x + w - inset_right, bar_y + bar_h};
