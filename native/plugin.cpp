@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <string>
 #include "battery_ffi.h"
 #include "resource.h"
 // Reuse the proven drawing primitives from NativeDeviceBattery / better-TMAI-usage:
@@ -473,6 +474,21 @@ public:
     void OnInitialize(ITrafficMonitor* host) noexcept override {
         if (host != nullptr && host->GetAPIVersion() >= 1) {
             language.store(host->GetLanguageId(), std::memory_order_relaxed);
+        }
+        // This TM fork never sends EI_CONFIG_DIR (its ExtendedInfoIndex enum
+        // differs from the upstream SDK). Determine our own DLL folder and
+        // configure the engine from it, so traffic-monitor-battery.json next to
+        // the DLL is actually loaded. Never do this in DllMain.
+        wchar_t path[MAX_PATH]{};
+        const DWORD length = GetModuleFileNameW(module_handle(), path, MAX_PATH);
+        if (length != 0 && length < MAX_PATH) {
+            std::wstring directory(path, length);
+            const auto slash = directory.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) {
+                directory.resize(slash);
+                wb_set_config_dir(reinterpret_cast<const std::uint16_t*>(directory.c_str()),
+                    directory.size());
+            }
         }
     }
 private:
