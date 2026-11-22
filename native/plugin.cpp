@@ -362,7 +362,7 @@ public:
     bool IsCustomDraw() const noexcept override { return true; }
     // A single tile is ~52 px; let TrafficMonitor size the row to the number of
     // visible devices via GetItemWidthEx measured from the current snapshot.
-    int GetItemWidth() const noexcept override { return 64; }
+    int GetItemWidth() const noexcept override { return 40; }
     int GetItemWidthEx(void* hDC) const noexcept override {
         (void)hDC;
         const auto& data = snapshot();
@@ -373,7 +373,7 @@ public:
             }
         }
         if (visible == 0) visible = 1;
-        const std::size_t width = visible * 64;
+        const std::size_t width = visible * 40;
         return width > static_cast<std::size_t>((std::numeric_limits<int>::max)())
             ? (std::numeric_limits<int>::max)() : static_cast<int>(width);
     }
@@ -386,11 +386,11 @@ public:
         const COLORREF fill_color = charging ? RGB(60, 190, 110)
             : (percent <= 15 ? RGB(220, 70, 70) : RGB(205, 205, 205));
 
-        // Same metrics as DrawUsageItem in the AI-usage plugin: padding=3,
-        // gap=4 and an icon clamped to 10..14 px.
-        const int padding = 3;
-        const int gap = 4;
-        const int icon_size = (std::max)(10, (std::min)(14, h - padding * 2));
+        // Compact tile: device icon on the left, fixed short percent text,
+        // optional charging icon on the right. Keep the whole item narrow.
+        const int padding = 2;
+        const int gap = 2;
+        const int icon_size = (std::max)(10, (std::min)(12, h - padding * 2));
         const RECT tile_rect{x, y, x + w, y + h};
 
         // Translucent vertical charge bar fills the whole tile from the bottom.
@@ -409,14 +409,14 @@ public:
         DrawDeviceMark(hdc, icon_rect, device_mark(slot.kind), fill_color);
 
         // Reserve room on the right for the charging indicator when active.
-        const int charge_icon = charging ? (std::max)(10, (std::min)(14, h - padding * 2)) : 0;
+        const int charge_icon = charging ? (std::max)(10, (std::min)(12, h - padding * 2)) : 0;
         wchar_t text[32]{};
         swprintf_s(text, L"%d%%", percent);
         const int old_bk = SetBkMode(hdc, TRANSPARENT);
         const COLORREF old_color = SetTextColor(hdc, text_color);
         RECT text_rect{x + padding + icon_size + gap, y,
             x + w - padding - (charge_icon != 0 ? charge_icon + gap : 0), y + h};
-        DrawTextW(hdc, text, -1, &text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, text, -1, &text_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SetTextColor(hdc, old_color);
         SetBkMode(hdc, old_bk);
 
