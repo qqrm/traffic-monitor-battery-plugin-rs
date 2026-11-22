@@ -68,6 +68,11 @@ pub fn poll(ctx: &mut PollContext<'_>, _native: bool) {
     g::poll_switch_pro(ctx);
     g::poll_steam_controller(ctx);
     g::poll_gamesir(ctx);
+    // Specific Flydigi protocols before the generic Vader/APEX probe:
+    // Dock 2 Pro relays the seated controller's charge (PID 0x6001),
+    // APEX 6 uses the GPA6 32-byte report (PID 0x2502).
+    g::poll_flydigi_dock(ctx);
+    g::poll_flydigi_apex6(ctx);
     g::poll_flydigi(ctx);
     g::poll_gamesir_cyclone(ctx);
     g::poll_eightbitdo(ctx);
