@@ -134,29 +134,27 @@ void update_readings(HWND dialog, DialogState& state) noexcept {
     state.shown = data;
     HWND list = GetDlgItem(dialog, IDC_READINGS);
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    for (std::size_t index = 0; index < WB_SLOT_COUNT; ++index) {
-        const auto& slot = data.slots[index];
-        const auto row = static_cast<int>(index);
-        // Column 0 is the show/hide checkbox: checked unless the device is hidden.
-        const bool assigned = (slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0;
-        ListView_SetCheckState(list, row, assigned && (slot.flags & WB_HIDDEN) == 0 ? TRUE : FALSE);
-        set_cell(list, row, 1, assigned
-            ? wide(slot.name) : tr(L"No device assigned", L"Устройство не назначено"));
-        set_cell(list, row, 2, wide(slot.value));
-        const wchar_t* status{};
-        if ((slot.flags & WB_ASSIGNED) == 0) {
-            status = tr(L"Waiting", L"Ожидание");
-        } else if ((slot.flags & WB_STALE) != 0 || (slot.flags & WB_CONNECTED) == 0) {
-            status = tr(L"Offline", L"Не подключено");
-        } else if ((slot.flags & WB_ASLEEP) != 0) {
-            status = tr(L"Sleeping", L"Спит");
-        } else if ((slot.flags & WB_CHARGING) != 0) {
-            status = tr(L"Charging", L"Заряжается");
-        } else {
-            status = slot.percent >= 0 ? tr(L"Connected", L"Подключено")
-                                     : tr(L"Unknown level", L"Заряд неизвестен");
-        }
-        set_cell(list, row, 3, status);
+    // Rebuild the list from scratch: only live, assigned, connected devices.
+    // Offline / stale / unassigned slots are not shown to the user.
+    ListView_DeleteAllItems(list);
+    int row = 0;
+    for (const auto& slot : data.slots) {
+        const bool live = (slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0
+            && (slot.flags & WB_STALE) == 0 && (slot.flags & WB_CONNECTED) != 0;
+        if (!live) continue;
+        LVITEMW item{};
+        item.mask = LVIF_TEXT | LVIF_PARAM;
+        item.iItem = row;
+        item.iSubItem = 0;
+        item.pszText = const_cast<wchar_t*>(wide(slot.name));
+        // Store the slot index in LPARAM so Save can map the row back to a key.
+        item.lParam = static_cast<LPARAM>(&slot - data.slots);
+        const int inserted = ListView_InsertItem(list, &item);
+        if (inserted < 0) continue;
+        ListView_SetCheckState(list, inserted, (slot.flags & WB_HIDDEN) == 0 ? TRUE : FALSE);
+        set_cell(list, inserted, 1, wide(slot.value));
+        set_cell(list, inserted, 2, wide(slot.label));
+        ++row;
     }
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(list, nullptr, TRUE);
@@ -189,15 +187,8 @@ void initialize_list(HWND dialog) noexcept {
         SendMessageW(list, LVM_INSERTCOLUMNW, static_cast<WPARAM>(column),
                      reinterpret_cast<LPARAM>(&info));
     }
-    for (std::size_t index = 0; index < WB_SLOT_COUNT; ++index) {
-        wchar_t text[16]{};
-        swprintf_s(text, L"BAT%zu", index + 1);
-        LVITEMW item{};
-        item.mask = LVIF_TEXT;
-        item.iItem = static_cast<int>(index);
-        item.pszText = text;
-        SendMessageW(list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
-    }
+    // Rows are populated dynamically from the live snapshot by update_readings;
+    // no placeholder BAT1..BAT16 rows for empty slots.
 }
 
 INT_PTR CALLBACK options_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam) noexcept {
@@ -257,15 +248,23 @@ INT_PTR CALLBACK options_proc(HWND dialog, UINT message, WPARAM wparam, LPARAM l
                 ffi_error(dialog);
                 return TRUE;
             }
-            // Persist per-device show/hide choices from the list checkboxes.
+            // Persist per-device show/hide choices. Rows are dynamic; each row's
+            // LPARAM is the slot index, and the key comes from the shown snapshot.
             HWND list = GetDlgItem(dialog, IDC_READINGS);
             const auto& data = state->shown;
             bool visibility_changed = false;
-            for (std::size_t index = 0; index < WB_SLOT_COUNT; ++index) {
+            const int count = ListView_GetItemCount(list);
+            for (int row = 0; row < count; ++row) {
+                LVITEMW read{};
+                read.mask = LVIF_PARAM;
+                read.iItem = row;
+                if (!ListView_GetItem(list, &read)) continue;
+                const std::size_t index = static_cast<std::size_t>(read.lParam);
+                if (index >= WB_SLOT_COUNT) continue;
                 const auto& slot = data.slots[index];
-                if ((slot.flags & WB_ASSIGNED) == 0 || slot.key[0] == 0) continue;
+                if (slot.key[0] == 0) continue;
                 const auto was_visible = (slot.flags & WB_HIDDEN) == 0;
-                const auto is_visible = ListView_GetCheckState(list, static_cast<int>(index)) != 0;
+                const auto is_visible = ListView_GetCheckState(list, row) != 0;
                 if (was_visible == is_visible) continue;
                 const std::size_t key_len = wcsnlen_s(wide(slot.key), 256);
                 if (wb_set_device_visible(slot.key, key_len, is_visible ? 1 : 0) == 0) {
