@@ -8,3 +8,4 @@
 #define IDC_RESET 1005
 #define IDC_STATUS 1006
 #define IDC_HEADING 1007
+#define IDC_SHOW_PERCENT 1008

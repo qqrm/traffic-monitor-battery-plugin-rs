@@ -104,8 +104,8 @@ using SnapshotFn = std::int32_t (*)(WbSnapshot*, std::size_t);
 using GetOptionsFn = std::int32_t (*)(WbOptions*, std::size_t);
 using SetOptionsFn = std::int32_t (*)(const WbOptions*, std::size_t);
 using SetDirFn = std::int32_t (*)(const std::uint16_t*, std::size_t);
-static_assert(sizeof(WbSlot) == 488);
-static_assert(sizeof(WbSnapshot) == 17040);
+static_assert(sizeof(WbSlot) == 1004);
+static_assert(sizeof(WbSnapshot) == 25296);
 static_assert(sizeof(WbOptions) == 16);
 
 WbSnapshot snapshot(SnapshotFn copy) {
@@ -286,16 +286,15 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
         require(checked_string(item->GetItemId()) == expected.str(), "display slot has stable namespaced ID");
         ids.insert(checked_string(item->GetItemId()));
         require(!checked_string(item->GetItemName()).empty(), "display slot has a readable name");
-        require(!item->IsCustomDraw(), "TrafficMonitor owns item drawing and layout");
+        require(item->IsCustomDraw(), "battery item uses the reused translucent-bar custom drawing");
         require(checked_string(item->GetItemValueSampleText()).find(L"100%") != std::wstring::npos, "host width sample reserves a full battery percentage");
     }
     require(ids.size() == 16 && plugin->GetItem(-1) == nullptr && plugin->GetItem(16) == nullptr && plugin->GetItem(INT_MAX) == nullptr,
             "slot enumeration is finite and bounds checked");
-    require(plugin->GetCommandCount() >= 3, "refresh settings and preview commands are exposed");
-    require(!checked_string(plugin->GetCommandName(0)).empty(), "refresh command has a host menu label");
+    require(plugin->GetCommandCount() == 0, "no extra context-menu commands are exposed");
     require(copy(nullptr, sizeof(WbSnapshot)) != 0, "FFI rejects a null snapshot output");
     const auto guarded_snapshot = check_output_canaries<WbSnapshot>(copy);
-    require(guarded_snapshot.abi_version == 1 && guarded_snapshot.slot_count == 16,
+    require(guarded_snapshot.abi_version == 3 && guarded_snapshot.slot_count == 16,
             "canary-protected snapshot carries the supported ABI");
     (void)check_output_canaries<WbOptions>(get_options);
     WbSnapshot sentinel;
@@ -305,7 +304,7 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
             "FFI rejects short output buffers without modifying them");
     WbOptions options{};
     require(get_options(&options, sizeof(options)) == 0, "bounded options getter succeeds");
-    require(options.abi_version == 1 && options.poll_interval_secs == 60 && options.preview == (mode == L"preview" ? 1U : 0U),
+    require(options.abi_version == 3 && options.poll_interval_secs == 60 && options.preview == (mode == L"preview" ? 1U : 0U),
             "TrafficMonitor configuration directory and persisted options are respected");
     const std::array<WbOptions, 6> invalid_options{{
         {options.abi_version, 0, options.preview, 0},

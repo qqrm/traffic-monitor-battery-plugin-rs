@@ -164,6 +164,7 @@ impl Runtime {
         Ok(WbOptions {
             poll_interval_secs: state.config.poll_interval_secs,
             preview: u32::from(state.config.preview),
+            show_percent: u32::from(state.config.show_percent),
             ..WbOptions::default()
         })
     }
@@ -204,6 +205,7 @@ impl Runtime {
         let old_preview = config.preview;
         config.poll_interval_secs = options.poll_interval_secs;
         config.preview = options.preview != 0;
+        config.show_percent = options.show_percent != 0;
         config
             .validate()
             .map_err(|error| Error::Invalid(error.to_string()))?;
@@ -222,6 +224,31 @@ impl Runtime {
             state.operation_error.clear();
         }
         self.signal(true)
+    }
+
+    pub fn hidden_keys(&self) -> Result<Vec<String>, Error> {
+        let state = self.shared.state.lock().map_err(|_| poisoned())?;
+        Ok(state.config.hidden_keys.clone())
+    }
+
+    /// Persist the user's per-device show/hide choices from the options dialog.
+    /// Each entry is a stable device key (WbSlot.key).
+    pub fn set_hidden(&self, keys: &[String]) -> Result<(), Error> {
+        let _io = self.shared.config_io.lock().map_err(|_| poisoned())?;
+        let (mut config, directory) = self.config_for_update()?;
+        config.hidden_keys = keys.to_vec();
+        config
+            .validate()
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        config.save(&directory)?;
+        {
+            let mut state = self.shared.state.lock().map_err(|_| poisoned())?;
+            state.model.set_hidden(&config.hidden_keys);
+            state.config = config;
+            state.generation = state.generation.saturating_add(1);
+            state.persistence_error.clear();
+        }
+        self.signal(false)
     }
 
     pub fn reset_bindings(&self) -> Result<(), Error> {
@@ -469,7 +496,7 @@ mod tests {
                 abi_version: ABI_VERSION,
                 poll_interval_secs: 30,
                 preview: 1,
-                reserved: 0,
+                show_percent: 0,
             })
             .unwrap();
         assert_eq!(runtime.snapshot().slots[0].percent, 72);

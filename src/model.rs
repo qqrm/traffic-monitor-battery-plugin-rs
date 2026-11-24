@@ -1,6 +1,6 @@
 //! Pure presentation state: stable slots, honest unknown/offline states, explicit preview.
 use crate::config::{Binding, Config, SLOT_COUNT};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use wireless_battery::device::{DeviceKind, DeviceStatus};
 
 pub const CONNECTED: u32 = 1;
@@ -9,6 +9,8 @@ pub const ASLEEP: u32 = 4;
 pub const STALE: u32 = 8;
 pub const PREVIEW: u32 = 16;
 pub const ASSIGNED: u32 = 32;
+pub const HIDDEN: u32 = 64;
+pub const SHOW_PERCENT: u32 = 128;
 
 #[derive(Clone, Debug)]
 struct Reading {
@@ -19,12 +21,22 @@ struct Reading {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SlotView {
+    pub key: String,
     pub name: String,
     pub label: String,
     pub value: String,
     pub percent: Option<u8>,
     pub flags: u32,
+    pub kind: u32,
     pub detail: String,
+}
+
+impl SlotView {
+    /// A taskbar tile exists only for a device with a live, non-stale reading.
+    /// Saved bindings are kept in Options even when they are offline/hidden.
+    pub fn is_live(&self) -> bool {
+        self.flags & ASSIGNED != 0 && self.flags & CONNECTED != 0 && self.flags & HIDDEN == 0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +46,8 @@ pub struct Model {
     pub revision: u64,
     pub error: String,
     preview: bool,
+    show_percent: bool,
+    hidden: BTreeSet<String>,
     overflow: usize,
 }
 
@@ -49,6 +63,8 @@ impl Model {
             revision: 0,
             error: String::new(),
             preview: config.preview,
+            show_percent: config.show_percent,
+            hidden: config.hidden_keys.iter().cloned().collect(),
             overflow: 0,
         }
     }
@@ -112,6 +128,11 @@ impl Model {
         self.revision = self.revision.saturating_add(1);
     }
 
+    pub fn set_hidden(&mut self, keys: &[String]) {
+        self.hidden = keys.iter().cloned().collect();
+        self.revision = self.revision.saturating_add(1);
+    }
+
     pub fn fail(&mut self, message: impl Into<String>) {
         self.error = message.into();
         for reading in self.readings.values_mut() {
@@ -149,6 +170,12 @@ impl Model {
                 .and_then(|reading| reading.status.percent)
                 .filter(|_| connected && !asleep);
             let mut flags = ASSIGNED;
+            if self.show_percent {
+                flags |= SHOW_PERCENT;
+            }
+            if self.hidden.contains(&binding.key) {
+                flags |= HIDDEN;
+            }
             if connected {
                 flags |= CONNECTED;
             }
@@ -226,6 +253,8 @@ impl Model {
                 text
             });
             SlotView {
+                key: binding.key.clone(),
+                kind: binding.kind as u32,
                 name: format!("Battery {:02} · {}", index + 1, binding.name),
                 label: if self.preview {
                     format!("[Demo] {}", binding.label)
@@ -250,10 +279,10 @@ impl Model {
         } else {
             "Wireless device batteries".to_owned()
         }];
-        for slot in slots.iter().filter(|slot| slot.flags & ASSIGNED != 0) {
+        for slot in slots.iter().filter(|slot| slot.is_live()) {
             lines.push(format!("{} — {}", slot.detail, slot.value));
         }
-        if !slots.iter().any(|slot| slot.flags & ASSIGNED != 0) {
+        if !slots.iter().any(|slot| slot.is_live()) {
             lines.push(
                 if !self.error.is_empty() {
                     "Device scan unavailable"
@@ -355,6 +384,30 @@ mod tests {
         assert_eq!(model.bindings[1].as_ref().unwrap().key, "b");
         assert_eq!(model.bindings[2].as_ref().unwrap().key, "c");
         assert_eq!(model.slots(3, 60)[0].value, "50%");
+    }
+
+    #[test]
+    fn offline_and_hidden_bindings_never_reach_the_tooltip() {
+        let mut model = Model::new(&Config::default());
+        model.update(vec![device("live", Some(64))], 0);
+        let slots = model.slots(0, 60);
+        assert_eq!(slots.iter().filter(|slot| slot.is_live()).count(), 1);
+        assert!(model.tooltip(&slots).contains("live"));
+
+        // Unplugging keeps the slot (and its last-known value) for Options,
+        // but it no longer produces a live tile or a tooltip line.
+        model.update(Vec::new(), 1);
+        let offline = model.slots(1, 60);
+        assert_eq!(offline[0].value, "Offline");
+        assert_eq!(offline.iter().filter(|slot| slot.is_live()).count(), 0);
+        let tooltip = model.tooltip(&offline);
+        assert!(tooltip.contains("No supported wireless devices detected"));
+        assert!(!tooltip.contains("last known"));
+
+        model.update(vec![device("live", Some(64))], 2);
+        model.set_hidden(&["live".into()]);
+        let hidden = model.slots(2, 60);
+        assert_eq!(hidden.iter().filter(|slot| slot.is_live()).count(), 0);
     }
 
     #[test]

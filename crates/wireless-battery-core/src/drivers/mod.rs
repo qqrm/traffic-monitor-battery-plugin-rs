@@ -68,6 +68,11 @@ pub fn poll(ctx: &mut PollContext<'_>, _native: bool) {
     g::poll_switch_pro(ctx);
     g::poll_steam_controller(ctx);
     g::poll_gamesir(ctx);
+    // APEX 6 reports both charge level and charging state in one reply (PID
+    // 0x2502), including while seated on the dock. The dock relay (PID 0x6001)
+    // would duplicate the same battery as a second device, so it is not
+    // registered here; keep only the controller as one visualization.
+    g::poll_flydigi_apex6(ctx);
     g::poll_flydigi(ctx);
     g::poll_gamesir_cyclone(ctx);
     g::poll_eightbitdo(ctx);

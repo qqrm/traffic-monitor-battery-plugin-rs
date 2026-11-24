@@ -133,7 +133,7 @@ fn malformed_options_and_utf16_paths_do_not_change_configuration() {
             ..before
         },
         WbOptions {
-            reserved: 1,
+            show_percent: 2,
             ..before
         },
     ];
