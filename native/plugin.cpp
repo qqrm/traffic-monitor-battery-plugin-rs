@@ -355,10 +355,18 @@ ITMPlugin::OptionReturn show_options(void* parent) noexcept {
                                                  : ITMPlugin::OR_OPTION_UNCHANGED;
 }
 
+// Only devices with a live reading get a taskbar tile. Saved bindings that are
+// offline, stale or hidden by the user are still listed in Options so they can
+// be managed, but they must never occupy a tile with a fake 0% charge.
+bool is_live_slot(const WbSlot& slot) noexcept {
+    return (slot.flags & WB_ASSIGNED) != 0 && (slot.flags & WB_CONNECTED) != 0
+        && (slot.flags & WB_HIDDEN) == 0 && slot.key[0] != 0;
+}
+
 // One TrafficMonitor item draws a row of device tiles, mirroring the AI-usage
-// plugin where a single item hosts several lanes. Each visible assigned device
-// becomes one tile: brand mark on the left, translucent vertical charge bar
-// filled from the bottom, and the percent drawn on top.
+// plugin where a single item hosts several lanes. Each live device becomes one
+// tile: brand mark on the left, translucent vertical charge bar filled from
+// the bottom, and the percent drawn on top.
 class BatteryItem final : public IPluginItem {
 public:
     const wchar_t* GetItemName() const noexcept override { return L"Wireless Battery"; }
@@ -375,7 +383,7 @@ public:
         const auto& data = snapshot();
         std::size_t visible = 0;
         for (const auto& slot : data.slots) {
-            if ((slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0) {
+            if (is_live_slot(slot)) {
                 ++visible;
             }
         }
@@ -449,13 +457,13 @@ public:
         const auto& data = snapshot();
         std::size_t visible = 0;
         for (const auto& slot : data.slots) {
-            if ((slot.flags & WB_ASSIGNED) != 0 && slot.key[0] != 0) ++visible;
+            if (is_live_slot(slot)) ++visible;
         }
         if (visible == 0) visible = 1;
         const int tile_w = w / static_cast<int>(visible);
         int tile_index = 0;
         for (const auto& slot : data.slots) {
-            if ((slot.flags & WB_ASSIGNED) == 0 || slot.key[0] == 0) continue;
+            if (!is_live_slot(slot)) continue;
             const bool has_left = tile_index > 0;
             const bool has_right = tile_index + 1 < static_cast<int>(visible);
             DrawTile(hdc, slot, x + tile_index * tile_w, y, tile_w, h,
