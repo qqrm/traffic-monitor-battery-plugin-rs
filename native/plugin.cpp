@@ -393,7 +393,7 @@ public:
             ? (std::numeric_limits<int>::max)() : static_cast<int>(width);
     }
     void DrawTile(HDC hdc, const WbSlot& slot, int x, int y, int w, int h,
-        bool /*dark_mode*/, bool has_left_neighbor, bool has_right_neighbor) const noexcept {
+        bool /*dark_mode*/) const noexcept {
         int percent = slot.percent;
         if (percent < 0) percent = 0;
         if (percent > 100) percent = 100;
@@ -414,18 +414,17 @@ public:
         const int icon_size = (std::max)(14, (std::min)(20, h - 2));
         const RECT tile_rect{x, y, x + w, y + h};
 
-        // Translucent charge bar fills the tile from the very bottom pixel up,
-        // matching the lower edge of TM's own items (e.g. HDD/CPU status bar).
-        const int bar_h = h;
-        const int bar_y = y;
-        const int fill_h = (bar_h * percent) / 100;
-        // Gap only on the side that has a neighbouring tile; the first and last
-        // tiles keep their fill flush with the item's outer edge.
-        const int inset_left = has_left_neighbor ? 1 : 0;
-        const int inset_right = has_right_neighbor ? 1 : 0;
+        // One transparent pixel at the top and on both sides of every tile.
+        // The bottom stays flush with TM's own items so bars read as grounded.
+        constexpr int inset_top = 1;
+        constexpr int inset_left = 1;
+        constexpr int inset_right = 1;
+        const int bar_bottom = y + h;
+        const int usable_h = (std::max)(0, h - inset_top);
+        const int fill_h = (usable_h * percent) / 100;
         if (fill_h > 0 && w > inset_left + inset_right) {
-            const RECT fill_rect{x + inset_left, bar_y + bar_h - fill_h,
-                x + w - inset_right, bar_y + bar_h};
+            const RECT fill_rect{x + inset_left, bar_bottom - fill_h,
+                x + w - inset_right, bar_bottom};
             DrawTranslucentRect(hdc, fill_rect, fill_color, 72);
         }
 
@@ -464,10 +463,7 @@ public:
         int tile_index = 0;
         for (const auto& slot : data.slots) {
             if (!is_live_slot(slot)) continue;
-            const bool has_left = tile_index > 0;
-            const bool has_right = tile_index + 1 < static_cast<int>(visible);
-            DrawTile(hdc, slot, x + tile_index * tile_w, y, tile_w, h,
-                dark_mode, has_left, has_right);
+            DrawTile(hdc, slot, x + tile_index * tile_w, y, tile_w, h, dark_mode);
             ++tile_index;
         }
     }

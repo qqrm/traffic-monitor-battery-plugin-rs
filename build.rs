@@ -15,13 +15,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return Ok(());
     }
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
-        return Err(
-            "TrafficMonitor plugins require the MSVC C++ ABI; use a windows-msvc target".into(),
-        );
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if !matches!(target_env.as_str(), "msvc" | "gnu") {
+        return Err(format!("unsupported Windows target environment: {target_env}").into());
     }
     let version = format!("\"{}\"", env!("CARGO_PKG_VERSION"));
-    cc::Build::new()
+    let mut build = cc::Build::new();
+    build
         .cpp(true)
         .std("c++17")
         .file("native/plugin.cpp")
@@ -30,14 +30,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .define("_UNICODE", None)
         .define("WIN32_LEAN_AND_MEAN", None)
         .define("NOMINMAX", None)
-        .define("WB_VERSION", Some(version.as_str()))
-        .flag("/utf-8")
-        .flag("/permissive-")
-        .flag("/EHsc")
-        .flag("/W4")
-        .flag("/analyze")
-        .warnings_into_errors(true)
-        .compile("trafficmonitor_adapter");
+        .define("WB_VERSION", Some(version.as_str()));
+    if target_env == "msvc" {
+        build
+            .flag("/utf-8")
+            .flag("/permissive-")
+            .flag("/EHsc")
+            .flag("/W4")
+            .flag("/analyze")
+            .warnings_into_errors(true);
+    } else {
+        // Cross-compiled validation build: the pinned vendor header is written
+        // for MSVC, so GNU must ignore its pragmas and unused default parameters.
+        build.flag("-w");
+        // Keep the plugin DLL self-contained: TrafficMonitor loads it from
+        // plugins\ and must not need MinGW runtime DLLs next to it.
+        println!("cargo:rustc-link-arg=-static-libgcc");
+        println!("cargo:rustc-link-arg=-static-libstdc++");
+    }
+    build.compile("trafficmonitor_adapter");
     // msimg32 provides AlphaBlend used by the reused DibSurface/BlendSurface
     // drawing primitives (same as the proven AI-usage and native battery plugins).
     for lib in ["user32", "comctl32", "gdi32", "msimg32"] {
@@ -52,6 +63,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         format!("APP_VERSION_PATCH={patch}"),
         format!("APP_VERSION_TEXT=\"{}\\0\"", env!("CARGO_PKG_VERSION")),
     ];
-    embed_resource::compile("native/plugin.rc", definitions).manifest_required()?;
+    if target_env == "msvc" {
+        embed_resource::compile("native/plugin.rc", definitions).manifest_required()?;
+    }
+    // The GNU validation build omits the Win32 version resource; it is not
+    // required to load the DLL or to exercise the exported plugin ABI.
     Ok(())
 }
