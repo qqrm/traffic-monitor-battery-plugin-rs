@@ -5,6 +5,8 @@
 //! upstream C++ interfaces, exchanging bounded UTF-16 copies through this C ABI.
 pub mod abi;
 pub mod config;
+#[cfg(windows)]
+mod device_events;
 pub mod model;
 mod runtime;
 
@@ -182,6 +184,14 @@ pub unsafe extern "C" fn wb_set_device_visible(
 #[unsafe(no_mangle)]
 pub extern "C" fn wb_reset_bindings() -> i32 {
     boundary(|| global().reset_bindings())
+}
+
+/// Stop the background worker so the host can unload/reload the DLL.
+#[unsafe(no_mangle)]
+pub extern "C" fn wb_shutdown() {
+    if let Some(runtime) = RUNTIME.get() {
+        runtime.shutdown();
+    }
 }
 
 #[cfg(windows)]

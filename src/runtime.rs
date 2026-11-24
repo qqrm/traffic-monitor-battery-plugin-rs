@@ -77,7 +77,11 @@ struct Shared {
     state: Mutex<State>,
     /// Serializes disk configuration updates without blocking snapshot copies on I/O.
     config_io: Mutex<()>,
-    force: AtomicBool,
+    force: Arc<AtomicBool>,
+    /// Set by `wb_shutdown` to stop the process-lifetime worker for a reload.
+    stop: AtomicBool,
+    /// Set by the device-notification thread; reported without failing a scan.
+    notification_error: Arc<Mutex<String>>,
     started: Instant,
 }
 
@@ -93,9 +97,18 @@ impl Shared {
     }
 }
 
+struct WorkerHandle {
+    sender: SyncSender<()>,
+    thread: thread::JoinHandle<()>,
+}
+
 pub struct Runtime {
     shared: Arc<Shared>,
-    worker: Mutex<Option<SyncSender<()>>>,
+    worker: Mutex<Option<WorkerHandle>>,
+    #[cfg(windows)]
+    notifier_window: Arc<Mutex<Option<usize>>>,
+    #[cfg(windows)]
+    notifier_thread: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 impl Default for Runtime {
@@ -104,10 +117,16 @@ impl Default for Runtime {
             shared: Arc::new(Shared {
                 state: Mutex::new(State::default()),
                 config_io: Mutex::new(()),
-                force: AtomicBool::new(false),
+                force: Arc::new(AtomicBool::new(false)),
+                stop: AtomicBool::new(false),
+                notification_error: Arc::new(Mutex::new(String::new())),
                 started: Instant::now(),
             }),
             worker: Mutex::new(None),
+            #[cfg(windows)]
+            notifier_window: Arc::new(Mutex::new(None)),
+            #[cfg(windows)]
+            notifier_thread: Mutex::new(None),
         }
     }
 }
@@ -134,6 +153,15 @@ impl Runtime {
                 };
                 if !state.persistence_error.is_empty() || !state.operation_error.is_empty() {
                     tooltip.push_str(&format!("\nConfiguration error: {error}"));
+                }
+                let notifications = self.shared.notification_error.lock().map_or_else(
+                    |_| "notification state lock was poisoned".to_owned(),
+                    |text| text.clone(),
+                );
+                if !notifications.is_empty() {
+                    tooltip.push_str(&format!(
+                        "\nDevice arrival notifications unavailable: {notifications}"
+                    ));
                 }
                 write_text(&mut snapshot.tooltip, &tooltip);
                 write_text(&mut snapshot.error, error);
@@ -291,28 +319,83 @@ impl Runtime {
         self.config_for_update()?;
         let mut worker = self.worker.lock().map_err(|_| poisoned())?;
         if worker.is_none() {
-            pin_module()?;
             let (sender, receiver) = mpsc::sync_channel(1);
+            #[cfg(windows)]
+            {
+                // Arrival/removal notifications are a latency optimization. A
+                // failure here must not stop the interval-based polling worker.
+                let state = crate::device_events::NotifierState {
+                    force: Arc::clone(&self.shared.force),
+                    wake: sender.clone(),
+                };
+                match crate::device_events::spawn(
+                    state,
+                    Arc::clone(&self.shared.notification_error),
+                    Arc::clone(&self.notifier_window),
+                ) {
+                    Ok(handle) => {
+                        if let Ok(mut slot) = self.notifier_thread.lock() {
+                            *slot = Some(handle);
+                        }
+                    }
+                    Err(error) => {
+                        if let Ok(mut slot) = self.shared.notification_error.lock() {
+                            *slot = format!("Device notification thread could not start: {error}");
+                        }
+                    }
+                }
+            }
             let shared = Arc::clone(&self.shared);
-            thread::Builder::new()
+            let thread_handle = thread::Builder::new()
                 .name("tm-battery-poll".into())
                 .spawn(move || {
-                    let result = catch_unwind(AssertUnwindSafe(|| run(&shared, receiver)));
-                    match result {
-                        Ok(Ok(())) => {}
-                        Ok(Err(error)) => shared.error(error.to_string()),
-                        Err(_) => {
-                            shared.error("Battery device worker panicked; restart TrafficMonitor")
+                    #[cfg(windows)]
+                    {
+                        use windows_sys::Win32::System::LibraryLoader::{
+                            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleHandleExW,
+                        };
+                        let mut module = std::ptr::null_mut();
+                        unsafe {
+                            GetModuleHandleExW(
+                                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                worker_main as *const () as *const u16,
+                                &mut module,
+                            );
+                        }
+                        let result = catch_unwind(AssertUnwindSafe(|| run(&shared, receiver)));
+                        match result {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => shared.error(error.to_string()),
+                            Err(_) => shared
+                                .error("Battery device worker panicked; restart TrafficMonitor"),
+                        }
+                        if !module.is_null() {
+                            unsafe {
+                                windows_sys::Win32::Foundation::FreeLibrary(module);
+                            }
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let result = catch_unwind(AssertUnwindSafe(|| run(&shared, receiver)));
+                        match result {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => shared.error(error.to_string()),
+                            Err(_) => shared
+                                .error("Battery device worker panicked; restart TrafficMonitor"),
                         }
                     }
                 })?;
-            *worker = Some(sender);
+            *worker = Some(WorkerHandle {
+                sender,
+                thread: thread_handle,
+            });
         }
         if force {
             self.shared.force.store(true, Ordering::Release);
         }
-        if let Some(sender) = &*worker {
-            match sender.try_send(()) {
+        if let Some(handle) = &*worker {
+            match handle.sender.try_send(()) {
                 Ok(()) | Err(TrySendError::Full(())) => Ok(()),
                 Err(TrySendError::Disconnected(())) => Err(Error::NotReady(
                     "Battery device worker stopped; restart TrafficMonitor".into(),
@@ -331,8 +414,8 @@ impl Runtime {
             self.shared.force.store(true, Ordering::Release);
         }
         let worker = self.worker.lock().map_err(|_| poisoned())?;
-        if let Some(sender) = &*worker {
-            match sender.try_send(()) {
+        if let Some(handle) = &*worker {
+            match handle.sender.try_send(()) {
                 Ok(()) | Err(TrySendError::Full(())) => {}
                 Err(TrySendError::Disconnected(())) => {
                     return Err(Error::NotReady(
@@ -342,6 +425,49 @@ impl Runtime {
             }
         }
         Ok(())
+    }
+
+    /// Stop the process-lifetime worker so the host can unload/reload the DLL.
+    /// Called from `wb_shutdown`. Blocks until the worker has exited.
+    pub fn shutdown(&self) {
+        self.shared.stop.store(true, Ordering::Release);
+        let handle = {
+            let mut worker = match self.worker.lock() {
+                Ok(guard) => guard,
+                Err(_) => return,
+            };
+            if let Some(handle) = worker.take() {
+                let _ = handle.sender.try_send(());
+                Some(handle.thread)
+            } else {
+                None
+            }
+        };
+        if let Some(thread) = handle {
+            let _ = thread.join();
+        }
+        #[cfg(windows)]
+        {
+            let window = self
+                .notifier_window
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some(hwnd) = window {
+                unsafe {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+                    PostMessageW(hwnd as *mut std::ffi::c_void, WM_CLOSE, 0, 0);
+                }
+            }
+            let thread = self
+                .notifier_thread
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some(thread) = thread {
+                let _ = thread.join();
+            }
+        }
     }
 }
 
@@ -375,6 +501,9 @@ fn worker_loop(
 ) -> Result<(), Error> {
     let mut next_poll = Instant::now();
     loop {
+        if shared.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let forced = shared.force.swap(false, Ordering::AcqRel);
         if forced || Instant::now() >= next_poll {
             let (config, generation) = {
@@ -434,33 +563,6 @@ fn worker_loop(
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
-}
-
-#[cfg(windows)]
-fn pin_module() -> Result<(), Error> {
-    use windows_sys::Win32::System::LibraryLoader::{
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
-    };
-    let mut module = std::ptr::null_mut();
-    // SAFETY: FROM_ADDRESS interprets this argument as a code address, not a string.
-    // This function lives in the same DLL as every Rust worker and the C++ adapter.
-    let ok = unsafe {
-        GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-            pin_module as *const () as *const u16,
-            &mut module,
-        )
-    };
-    if ok == 0 {
-        Err(io::Error::last_os_error().into())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(windows))]
-fn pin_module() -> Result<(), Error> {
-    Ok(())
 }
 
 #[cfg(test)]

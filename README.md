@@ -73,6 +73,10 @@ The plugin distinguishes a measured **0%** from an unknown reading. Charging,
 sleeping and unavailable readings are represented explicitly. The tooltip includes
 device names and status. Hardware polls run on a dedicated worker; host rendering
 and `DataRequired` use cached snapshots instead of waiting for HID or Bluetooth.
+On Windows, HID interface arrival and removal notifications request an immediate
+re-poll, so a newly connected device does not have to wait for the whole interval.
+The interval still refreshes levels that change with no device event; notifications
+carry no battery reading of their own.
 
 Options include:
 
