@@ -1,7 +1,7 @@
 THIRD-PARTY RUST DEPENDENCY LICENSES AND NOTICES
 TrafficMonitor Battery Plugin (Rust)
 
-Cargo.lock SHA-256: f563514e16616a7c6afe5743f2800f47b47a6d3143c217fd62d6df2a1ef49048
+Cargo.lock SHA-256: 142593a2ed77aa72fdf7891077ded7faad1e682b7ce95bd7e7263cc6ada4a178
 External registry packages: 75
 License/notice/attribution files: 157
 Distinct verbatim file bodies: 53
