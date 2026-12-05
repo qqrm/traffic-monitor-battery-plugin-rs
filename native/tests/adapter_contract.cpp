@@ -117,6 +117,7 @@ extern "C" std::int32_t wb_set_config_dir(const std::uint16_t*, std::size_t) noe
 extern "C" std::int32_t wb_get_options(WbOptions*, std::size_t) noexcept { return 1; }
 extern "C" std::int32_t wb_set_options(const WbOptions*, std::size_t) noexcept { return 1; }
 extern "C" std::int32_t wb_reset_bindings() noexcept { return 0; }
+extern "C" std::int32_t wb_set_device_visible(const std::uint16_t*, std::size_t, std::uint8_t) noexcept { return 0; }
 
 int main(int argc, char** argv) {
     try {
