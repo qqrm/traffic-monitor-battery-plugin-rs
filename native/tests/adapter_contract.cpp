@@ -28,12 +28,12 @@ void set_fixture(const wchar_t* tooltip, std::int32_t percent) {
     require_contract(tooltip_length < std::size(fixture.tooltip), "fixture fits the ABI buffer");
     std::memcpy(fixture.tooltip, tooltip, (tooltip_length + 1) * sizeof(wchar_t));
     // Two live slots drive the tile layout: GetItemWidthEx reports live_count * 40.
+    const wchar_t* const keys[] = {L"k0", L"k1"};
     for (std::size_t index = 0; index < 2; ++index) {
-        const wchar_t key[] = {L'k', L'0' + static_cast<wchar_t>(index), L'\0'};
         fixture.slots[index].percent = percent;
         fixture.slots[index].flags = WB_ASSIGNED | WB_CONNECTED;
         fixture.slots[index].kind = 1;
-        std::memcpy(fixture.slots[index].key, key, sizeof(key));
+        std::memcpy(fixture.slots[index].key, keys[index], 3 * sizeof(wchar_t));
     }
 }
 
