@@ -471,6 +471,15 @@ impl Runtime {
     }
 }
 
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // Channel disconnect stops the worker only when every sender is gone.
+        // On Windows the notifier thread owns a sender clone for the process
+        // lifetime, so drop must take the explicit shutdown path.
+        self.shutdown();
+    }
+}
+
 fn worker_main(shared: &Shared, receiver: Receiver<()>) -> Result<(), Error> {
     #[cfg(windows)]
     let mut engine =
@@ -645,7 +654,7 @@ mod tests {
             runtime.tick(false).unwrap();
         }
         assert_eq!(runtime.snapshot().slots[0].percent, 72);
-        // Dropping this local test runtime closes the channel; production uses OnceLock.
+        // Dropping this local test runtime shuts the worker down; production uses OnceLock.
         drop(runtime);
         std::fs::remove_dir_all(dir).unwrap();
     }
