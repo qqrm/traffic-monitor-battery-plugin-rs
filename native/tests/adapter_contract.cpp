@@ -19,25 +19,29 @@ void require_contract(bool passed, const char* description) {
     if (!passed) throw std::runtime_error(description);
 }
 
-void set_fixture(const wchar_t* value, std::int32_t percent) {
+void set_fixture(const wchar_t* tooltip, std::int32_t percent) {
     std::memset(&fixture, 0, sizeof(fixture));
     fixture_status = 0;
     fixture.abi_version = WB_ABI_VERSION;
     fixture.slot_count = static_cast<std::uint32_t>(WB_SLOT_COUNT);
-    fixture.slots[0].percent = percent;
-    fixture.slots[0].flags = WB_ASSIGNED | WB_CONNECTED;
-    const auto length = std::wcslen(value);
-    require_contract(length < std::size(fixture.slots[0].value), "fixture fits the ABI buffer");
-    std::memcpy(fixture.slots[0].value, value, (length + 1) * sizeof(wchar_t));
+    const auto tooltip_length = std::wcslen(tooltip);
+    require_contract(tooltip_length < std::size(fixture.tooltip), "fixture fits the ABI buffer");
+    std::memcpy(fixture.tooltip, tooltip, (tooltip_length + 1) * sizeof(wchar_t));
+    // Two live slots drive the tile layout: GetItemWidthEx reports live_count * 40.
+    for (std::size_t index = 0; index < 2; ++index) {
+        const wchar_t key[] = {L'k', L'0' + static_cast<wchar_t>(index), L'\0'};
+        fixture.slots[index].percent = percent;
+        fixture.slots[index].flags = WB_ASSIGNED | WB_CONNECTED;
+        fixture.slots[index].kind = 1;
+        std::memcpy(fixture.slots[index].key, key, sizeof(key));
+    }
 }
 
 void require_fallback(ITMPlugin* plugin, IPluginItem* item) {
-    require_contract(std::wstring(item->GetItemValueText()) == L"—",
-                     "invalid ABI snapshot is not exposed to the host");
-    require_contract(item->IsDrawResourceUsageGraph() == 0 && item->GetResourceUsageGraphValue() == 0.0F,
-                     "invalid ABI snapshot cannot fabricate a measured graph");
     require_contract(std::wstring(plugin->GetTooltipInfo()).find(L"not ready") != std::wstring::npos,
-                     "invalid ABI snapshot exposes the safe failure tooltip");
+                     "invalid ABI snapshot is not exposed to the host");
+    require_contract(item->GetItemWidthEx(nullptr) == 40,
+                     "invalid ABI snapshot cannot fabricate device tiles");
 }
 
 void abi_contract() {
@@ -45,7 +49,10 @@ void abi_contract() {
     auto* item = plugin->GetItem(0);
     if (item == nullptr) throw std::runtime_error("first adapter item exists");
     set_fixture(L"Fixture 72%", 72);
-    require_contract(std::wstring(item->GetItemValueText()) == L"Fixture 72%", "valid fixture reaches the native getter");
+    require_contract(item->GetItemWidthEx(nullptr) == 80,
+                     "valid fixture drives two live device tiles");
+    require_contract(std::wstring(plugin->GetTooltipInfo()) == L"Fixture 72%",
+                     "valid fixture tooltip reaches the host");
 
     fixture_status = 1;
     require_fallback(plugin, item);
@@ -60,7 +67,8 @@ void abi_contract() {
         require_fallback(plugin, item);
     }
     set_fixture(L"Recovered 13%", 13);
-    require_contract(std::wstring(item->GetItemValueText()) == L"Recovered 13%", "valid snapshot recovers after rejection");
+    require_contract(std::wstring(plugin->GetTooltipInfo()) == L"Recovered 13%",
+                     "valid snapshot recovers after rejection");
     std::cout << "CONTRACT_PASS: abi\n";
 }
 
@@ -77,7 +85,7 @@ void pointer_lifetime_contract() {
     std::thread first([&] {
         try {
             set_fixture(L"First thread 72%", 72);
-            const wchar_t* retained = item->GetItemValueText();
+            const wchar_t* retained = plugin->GetTooltipInfo();
             a_read.set_value();
             require_contract(b_ready.wait_for(std::chrono::seconds(3)) == std::future_status::ready,
                              "second thread reached the native getter");
@@ -92,7 +100,7 @@ void pointer_lifetime_contract() {
             require_contract(a_ready.wait_for(std::chrono::seconds(3)) == std::future_status::ready,
                              "first thread retained its native pointer");
             set_fixture(L"Second thread 13%", 13);
-            const auto observed = std::wstring(item->GetItemValueText());
+            const auto observed = std::wstring(plugin->GetTooltipInfo());
             b_read.set_value();
             require_contract(observed == L"Second thread 13%", "second thread reads its own snapshot");
         } catch (...) { b_error = std::current_exception(); }
