@@ -198,10 +198,10 @@ pub(crate) fn spawn(
         })?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
-        if let Ok(slot) = wait_slot.lock() {
-            if slot.is_some() {
-                break;
-            }
+        if let Ok(slot) = wait_slot.lock()
+            && slot.is_some()
+        {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
