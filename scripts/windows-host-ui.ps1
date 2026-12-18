@@ -373,6 +373,8 @@ function Hover-RealTaskbar {
 }
 $initialOptions = Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json
 $initialInterval = [string]$initialOptions.poll_interval_secs
+# Strict mode rejects absent properties: the first run's config predates show_percent.
+$initialShowPercent = if ($initialOptions.PSObject.Properties['show_percent']) { [int][bool]$initialOptions.show_percent } else { 0 }
 try {
     Wait-Condition {
         @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Class -eq 'TrafficMonitor_r7XZaS4p' }).Count -eq 1
@@ -397,7 +399,7 @@ try {
     Trace-Desktop 'plugin settings opened'
     Require ([TrafficNative]::Responsive($options)) 'native plugin settings are responsive inside TrafficMonitor'
     Require ([TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1002)) -eq $initialInterval) 'poll interval was loaded into the native settings control'
-    Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1008)) -eq [int][bool]$initialOptions.show_percent) 'show-percent setting is reflected in the native settings control'
+    Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1008)) -eq $initialShowPercent) 'show-percent setting is reflected in the native settings control'
     if ($Mode -eq 'preview') {
         Wait-Condition {
             $script:optionsText = Ui-Text $options.ToInt64()
