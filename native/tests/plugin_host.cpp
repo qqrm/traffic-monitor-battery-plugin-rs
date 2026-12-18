@@ -111,7 +111,7 @@ static_assert(sizeof(WbOptions) == 16);
 WbSnapshot snapshot(SnapshotFn copy) {
     WbSnapshot result{};
     if (copy(&result, sizeof(result)) != 0) throw std::runtime_error("Snapshot copy failed");
-    if (result.abi_version != 1 || result.slot_count != 16) throw std::runtime_error("Snapshot ABI mismatch");
+    if (result.abi_version != WB_ABI_VERSION || result.slot_count != WB_SLOT_COUNT) throw std::runtime_error("Snapshot ABI mismatch");
     return result;
 }
 
@@ -166,7 +166,7 @@ bool preview_ready(const WbSnapshot& current) {
     return assigned == 4 && measured == std::set<int>{-1, 12, 38, 72};
 }
 
-void concurrent_contract(ITMPlugin* plugin, SnapshotFn copy, bool publish_preview) {
+void concurrent_contract(ITMPlugin* plugin, SnapshotFn copy, SetOptionsFn set_options, bool publish_preview) {
     constexpr std::size_t reader_count = 4;
     std::atomic<bool> failed{false};
     std::atomic<bool> start{false};
@@ -185,13 +185,12 @@ void concurrent_contract(ITMPlugin* plugin, SnapshotFn copy, bool publish_previe
                     const auto current = snapshot(copy);
                     if (publish_preview && !preview_ready(current)) failed = true;
                     last_revision[index] = current.revision;
-                    for (int i = 0; i < 16; ++i) {
-                        auto* item = plugin->GetItem(i);
-                        if (item == nullptr) throw std::runtime_error("concurrent item disappeared");
-                        if (checked_string(item->GetItemId()).empty()) failed = true;
-                        (void)utf8(checked_string(item->GetItemValueText()));
-                        (void)utf8(checked_string(item->GetItemLableText()));
-                    }
+                    auto* item = plugin->GetItem(0);
+                    if (item == nullptr) throw std::runtime_error("concurrent item disappeared");
+                    if (checked_string(item->GetItemId()).empty()) failed = true;
+                    (void)utf8(checked_string(item->GetItemValueText()));
+                    (void)utf8(checked_string(item->GetItemLableText()));
+                    (void)item->GetItemWidthEx(nullptr);
                     (void)utf8(checked_string(plugin->GetTooltipInfo()));
                     reads[index].fetch_add(1);
                     std::this_thread::yield();
@@ -209,8 +208,8 @@ void concurrent_contract(ITMPlugin* plugin, SnapshotFn copy, bool publish_previe
         if (publish_preview) {
             for (int round = 0; round < 8; ++round) {
                 const auto before = snapshot(copy).revision;
-                for (int tick = 0; tick < 25; ++tick) plugin->DataRequired();
-                plugin->OnPluginCommand(0, nullptr, nullptr);
+                WbOptions changed{WB_ABI_VERSION, 60, 1, static_cast<std::uint32_t>(round % 2)};
+                if (set_options(&changed, sizeof(changed)) != 0) throw std::runtime_error("concurrent options publication rejected");
                 (void)wait_snapshot(copy, [before](const WbSnapshot& current) {
                     return current.revision > before && preview_ready(current);
                 }, "a forced preview refresh publishes while readers are active");
@@ -277,19 +276,13 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
     require(checked_string(plugin->GetInfo(ITMPlugin::TMI_NAME)) == L"Wireless Battery", "plugin identity returned through C++ vtable");
     for (int index = 0; index < ITMPlugin::TMI_MAX; ++index)
         require(!checked_string(plugin->GetInfo(static_cast<ITMPlugin::PluginInfoIndex>(index))).empty(), "all host metadata is nonempty UTF-16");
-    std::set<std::wstring> ids;
-    for (int index = 0; index < 16; ++index) {
-        auto* item = plugin->GetItem(index);
-        require(item != nullptr, "display slot enumerates through official C++ interface");
-        std::wostringstream expected;
-        expected << L"qqrm.battery." << std::setw(2) << std::setfill(L'0') << index + 1;
-        require(checked_string(item->GetItemId()) == expected.str(), "display slot has stable namespaced ID");
-        ids.insert(checked_string(item->GetItemId()));
-        require(!checked_string(item->GetItemName()).empty(), "display slot has a readable name");
-        require(item->IsCustomDraw(), "battery item uses the reused translucent-bar custom drawing");
-        require(checked_string(item->GetItemValueSampleText()).find(L"100%") != std::wstring::npos, "host width sample reserves a full battery percentage");
-    }
-    require(ids.size() == 16 && plugin->GetItem(-1) == nullptr && plugin->GetItem(16) == nullptr && plugin->GetItem(INT_MAX) == nullptr,
+    auto* item = plugin->GetItem(0);
+    require(item != nullptr, "display slot enumerates through official C++ interface");
+    require(checked_string(item->GetItemId()) == L"qqrm.battery", "display slot has stable namespaced ID");
+    require(!checked_string(item->GetItemName()).empty(), "display slot has a readable name");
+    require(item->IsCustomDraw(), "battery item uses the reused translucent-bar custom drawing");
+    require(checked_string(item->GetItemValueSampleText()).find(L"100%") != std::wstring::npos, "host width sample reserves a full battery percentage");
+    require(plugin->GetItem(-1) == nullptr && plugin->GetItem(1) == nullptr && plugin->GetItem(INT_MAX) == nullptr,
             "slot enumeration is finite and bounds checked");
     require(plugin->GetCommandCount() == 0, "no extra context-menu commands are exposed");
     require(copy(nullptr, sizeof(WbSnapshot)) != 0, "FFI rejects a null snapshot output");
@@ -312,7 +305,7 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
         {0, options.poll_interval_secs, options.preview, 0},
         {options.abi_version + 1, options.poll_interval_secs, options.preview, 0},
         {options.abi_version, options.poll_interval_secs, 2, 0},
-        {options.abi_version, options.poll_interval_secs, options.preview, 1},
+        {options.abi_version, options.poll_interval_secs, options.preview, 2},
     }};
     for (const auto& invalid : invalid_options) {
         require(set_options(&invalid, sizeof(invalid)) != 0, "invalid options version flags or poll interval are rejected");
@@ -332,27 +325,30 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
         require(text(result.tooltip).find(L"DEMO") != std::wstring::npos, "preview tooltip cannot be mistaken for physical measurements");
         bool charging = false;
         bool unknown = false;
-        for (int index = 0; index < 16; ++index) {
-            const auto& slot = result.slots[index];
+        int live = 0;
+        for (const auto& slot : result.slots) {
             if ((slot.flags & 32U) == 0) continue;
-            auto* item = plugin->GetItem(index);
-            const auto value = checked_string(item->GetItemValueText());
-            require((checked_string(item->GetItemLableText()) + value).find(L"Demo") != std::wstring::npos, "every demo slot is labelled explicitly");
+            ++live;
+            const auto value = text(slot.value);
+            require((text(slot.label) + value).find(L"Demo") != std::wstring::npos, "every demo slot is labelled explicitly");
             if (slot.percent >= 0) {
                 require(value.find(std::to_wstring(slot.percent) + L"%") != std::wstring::npos, "host value getter returns measured percentage");
-                require(std::abs(item->GetResourceUsageGraphValue() - static_cast<float>(slot.percent) / 100.0F) < 0.0001F,
-                        "host resource graph uses bounded battery level");
             } else {
                 unknown = value.find(L"0%") == std::wstring::npos;
             }
             charging |= slot.percent == 38 && (slot.flags & 2U) != 0;
         }
+        require(live == 4, "four demo devices occupy four slots");
         require(charging, "charging state is preserved by the plugin");
         require(unknown, "unknown battery is not fabricated as zero percent");
+        require(item->GetItemWidthEx(nullptr) == 4 * 40, "custom draw measures one tile per live device");
 
         const auto revision = result.revision;
-        plugin->OnPluginCommand(0, nullptr, nullptr);
-        const auto refreshed = wait_snapshot(copy, [revision](const WbSnapshot& s) { return s.revision > revision && preview_ready(s); }, "menu refresh completes");
+        WbOptions changed{};
+        require(get_options(&changed, sizeof(changed)) == 0, "bounded options getter succeeds");
+        changed.show_percent = changed.show_percent == 0 ? 1U : 0U;
+        require(set_options(&changed, sizeof(changed)) == 0, "valid options change is accepted");
+        const auto refreshed = wait_snapshot(copy, [revision](const WbSnapshot& s) { return s.revision > revision && preview_ready(s); }, "options refresh completes");
         bool same_slots = true;
         for (int i = 0; i < 16; ++i) same_slots &= text(result.slots[i].name) == text(refreshed.slots[i].name);
         require(same_slots, "explicit refresh preserves device to slot assignments");
@@ -366,7 +362,7 @@ void exercise(ITMPlugin* plugin, SnapshotFn copy, GetOptionsFn get_options, SetO
         require(text(result.error).empty(), "real Windows enumeration completes without a runtime error");
     }
 
-    concurrent_contract(plugin, copy, mode == L"preview");
+    concurrent_contract(plugin, copy, set_options, mode == L"preview");
 }
 } // namespace
 
