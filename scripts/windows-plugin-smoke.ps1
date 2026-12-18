@@ -25,7 +25,7 @@ $checks = [System.Collections.Generic.List[string]]::new()
 $owned = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 $streams = @{}
 $harnessReports = [System.Collections.Generic.List[object]]::new()
-$hostUi = $null
+$hostUi = @()
 $loadedModule = $null
 $failure = $null
 $hostHash = '948ddc12cc582e8cf0b7b32e0064544f6f711265a7671c2e47343a6a0ff4908e'
@@ -34,6 +34,7 @@ $hostProcess = $null
 $hostDirectory = $null
 $configPath = $null
 $hostExitCode = $null
+$previewExitCode = $null
 $baselineExitCode = $null
 
 Add-Type -TypeDefinition @'
@@ -221,30 +222,41 @@ font_name=Segoe UI
 font_size=10
 '@ | Set-Content -LiteralPath (Join-Path $hostDirectory 'config.ini') -Encoding utf8NoBOM
     $configPath = Join-Path $plugins 'traffic-monitor-battery.json'
+    function Invoke-HostAcceptance([string]$Mode) {
+        $hostProcess = Start-Owned -Program $hostExe -Arguments @() -WorkingDirectory $hostDirectory
+        Wait-Condition {
+            if ($hostProcess.HasExited) { throw "TrafficMonitor exited with $($hostProcess.ExitCode) before plugin load" }
+            $hostProcess.Refresh()
+            $module = @($hostProcess.Modules | Where-Object { $_.FileName -eq $installedDll })
+            if ($module.Count -eq 1) { $script:loadedModule = [ordered]@{path=$module[0].FileName;size=$module[0].ModuleMemorySize;base_address=$module[0].BaseAddress.ToInt64()}; return $true }
+            return $false
+        } 'Windows module enumeration observes the plugin loaded in real TrafficMonitor'
+        $checks.Add('Windows independently observes the exact plugin DLL mapped into official TrafficMonitor')
+        $probeProgram = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        $probeOutput = Join-Path $OutputDir "host-$Mode"
+        New-Item -ItemType Directory -Force -Path $probeOutput | Out-Null
+        $probe = Start-Owned -Program $probeProgram -Arguments @('-NoLogo','-NoProfile','-NonInteractive','-Mta','-ExecutionPolicy','Bypass','-File',
+            (Join-Path $PSScriptRoot 'windows-host-ui.ps1'),'-ProcessId',([string]$hostProcess.Id),'-OutputDir',$probeOutput,'-ConfigPath',$configPath,'-DllName',([IO.Path]::GetFileName($Dll)),'-Mode',$Mode)
+        Wait-Success $probe "real TrafficMonitor desktop and settings acceptance ($Mode)" 180000
+        $ui = Get-Content -Raw -LiteralPath (Join-Path $probeOutput 'host-ui.json') | ConvertFrom-Json
+        Require ($null -eq $ui.failure -and $ui.source_sha -eq $env:GITHUB_SHA -and $ui.run_id -eq $env:GITHUB_RUN_ID) "real host UI evidence matches this source revision and CI run ($Mode)"
+        Require (@(Get-Process -Name wireless-battery -ErrorAction SilentlyContinue).Count -eq 0) 'plugin integration never starts the standalone application'
+        $main = [TrafficSmoke]::MainWindow($hostProcess.Id)
+        Require ($main -ne [IntPtr]::Zero) 'official host remains running after plugin interaction'
+        Require ([TrafficSmoke]::PostMessage($main,0x111,[UIntPtr]0xE141,[IntPtr]::Zero)) 'the ordinary TrafficMonitor Exit command is delivered'
+        Require ($hostProcess.WaitForExit(15000)) 'TrafficMonitor exits promptly with the plugin worker active'
+        $script:hostUi += $ui
+        return $hostProcess.ExitCode
+    }
     @{schema_version=1;poll_interval_secs=60;preview=$true} | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
-    $hostProcess = Start-Owned -Program $hostExe -Arguments @() -WorkingDirectory $hostDirectory
-    Wait-Condition {
-        if ($hostProcess.HasExited) { throw "TrafficMonitor exited with $($hostProcess.ExitCode) before plugin load" }
-        $hostProcess.Refresh()
-        $module = @($hostProcess.Modules | Where-Object { $_.FileName -eq $installedDll })
-        if ($module.Count -eq 1) { $script:loadedModule = [ordered]@{path=$module[0].FileName;size=$module[0].ModuleMemorySize;base_address=$module[0].BaseAddress.ToInt64()}; return $true }
-        return $false
-    } 'Windows module enumeration observes the plugin loaded in real TrafficMonitor'
-    $checks.Add('Windows independently observes the exact plugin DLL mapped into official TrafficMonitor')
-    $probeProgram = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    $probe = Start-Owned -Program $probeProgram -Arguments @('-NoLogo','-NoProfile','-NonInteractive','-Mta','-ExecutionPolicy','Bypass','-File',
-        (Join-Path $PSScriptRoot 'windows-host-ui.ps1'),'-ProcessId',([string]$hostProcess.Id),'-OutputDir',$OutputDir,'-ConfigPath',$configPath,'-DllName',([IO.Path]::GetFileName($Dll)))
-    Wait-Success $probe 'real TrafficMonitor desktop and settings acceptance' 180000
-    $hostUi = Get-Content -Raw -LiteralPath (Join-Path $OutputDir 'host-ui.json') | ConvertFrom-Json
-    Require ($null -eq $hostUi.failure -and $hostUi.source_sha -eq $env:GITHUB_SHA -and $hostUi.run_id -eq $env:GITHUB_RUN_ID) 'real host UI evidence matches this source revision and CI run'
-    Require (@(Get-Process -Name wireless-battery -ErrorAction SilentlyContinue).Count -eq 0) 'plugin integration never starts the standalone application'
-    $main = [TrafficSmoke]::MainWindow($hostProcess.Id)
-    Require ($main -ne [IntPtr]::Zero) 'official host remains running after plugin interaction'
-    Require ([TrafficSmoke]::PostMessage($main,0x111,[UIntPtr]0xE141,[IntPtr]::Zero)) 'the ordinary TrafficMonitor Exit command is delivered'
-    Require ($hostProcess.WaitForExit(15000)) 'TrafficMonitor exits promptly with the plugin worker active'
-    $hostExitCode = $hostProcess.ExitCode
+    $previewExitCode = Invoke-HostAcceptance 'preview'
+    $current = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
+    Require ($current.poll_interval_secs -eq 45 -and $current.preview -and $current.show_percent) 'preview-run settings persist after TrafficMonitor exits'
+    $current.preview = $false
+    $current | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
+    $hostExitCode = Invoke-HostAcceptance 'real'
     $persisted = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
-    Require ($persisted.poll_interval_secs -eq 45 -and -not $persisted.preview) 'user settings and real mode persist after TrafficMonitor exits'
+    Require ($persisted.poll_interval_secs -eq 45 -and -not $persisted.preview -and $persisted.show_percent) 'user settings and real mode persist after TrafficMonitor exits'
 
     # Do not interpret a GUI/MFC dialog result as a console exit convention.
     # Demonstrate the pinned host's own result with the same Exit command, in a
@@ -289,7 +301,7 @@ font_size=10
     if ($configPath -and (Test-Path -LiteralPath $configPath)) { Copy-Item -LiteralPath $configPath -Destination (Join-Path $OutputDir 'host-plugin-settings.json') }
     if ($hostDirectory -and (Test-Path -LiteralPath (Join-Path $hostDirectory 'config.ini'))) { Copy-Item -LiteralPath (Join-Path $hostDirectory 'config.ini') -Destination (Join-Path $OutputDir 'host-config.ini') }
     [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;dll_sha256=(Get-FileHash -LiteralPath $Dll -Algorithm SHA256).Hash.ToLowerInvariant();
-        host_version='1.86';host_archive_url=$hostUrl;host_archive_sha256=$hostHash;host_module=$loadedModule;host_exit_code=$hostExitCode;baseline_exit_code=$baselineExitCode;physical_hardware_tested=$false;
+        host_version='1.86';host_archive_url=$hostUrl;host_archive_sha256=$hostHash;host_module=$loadedModule;host_exit_code=$hostExitCode;preview_exit_code=$previewExitCode;baseline_exit_code=$baselineExitCode;physical_hardware_tested=$false;
         checks=@($checks);harness=@($harnessReports);host_ui=$hostUi;failure=$failure} |
         ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $OutputDir 'acceptance.json') -Encoding utf8NoBOM
     try { Remove-Item -LiteralPath $runRoot -Recurse -Force } catch { Write-Warning "Could not remove the isolated host test directory: $_" }

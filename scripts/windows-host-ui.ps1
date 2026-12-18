@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][int]$ProcessId,
     [Parameter(Mandatory = $true)][string]$OutputDir,
     [Parameter(Mandatory = $true)][string]$ConfigPath,
-    [Parameter(Mandatory = $true)][string]$DllName
+    [Parameter(Mandatory = $true)][string]$DllName,
+    [Parameter(Mandatory = $true)][ValidateSet('preview','real')][string]$Mode
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -370,6 +371,8 @@ function Hover-RealTaskbar {
     $script:realTooltipText = Ui-Text $realTooltip.Handle
     Require ($realTooltip.Visible -and $realTooltip.Right -gt $realTooltip.Left -and $realTooltip.Bottom -gt $realTooltip.Top -and $realTooltipText -match 'Wireless device batteries' -and $realTooltipText -notmatch 'DEMO|Waiting for the first device scan|Device scan unavailable') 'visible real-mode tooltip remains correct after its ordinary paint settles'
 }
+$initialOptions = Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json
+$initialInterval = [string]$initialOptions.poll_interval_secs
 try {
     Wait-Condition {
         @([TrafficNative]::Windows($ProcessId) | Where-Object { $_.Class -eq 'TrafficMonitor_r7XZaS4p' }).Count -eq 1
@@ -393,14 +396,19 @@ try {
     Screenshot 'trafficmonitor-plugin-settings.png'
     Trace-Desktop 'plugin settings opened'
     Require ([TrafficNative]::Responsive($options)) 'native plugin settings are responsive inside TrafficMonitor'
-    Require ([TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1002)) -eq '60') 'poll interval was loaded into the native settings control'
-    Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 1) 'preview mode is visibly enabled in the native settings control'
-    Wait-Condition {
+    Require ([TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1002)) -eq $initialInterval) 'poll interval was loaded into the native settings control'
+    Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1008)) -eq [int][bool]$initialOptions.show_percent) 'show-percent setting is reflected in the native settings control'
+    if ($Mode -eq 'preview') {
+        Wait-Condition {
+            $script:optionsText = Ui-Text $options.ToInt64()
+            $script:settingsRows = [TrafficNative]::ListRows([TrafficNative]::GetDlgItem($options,1004),$ProcessId,4)
+            $script:optionsText += "`n" + (($script:settingsRows | ForEach-Object { $_ -join ' | ' }) -join "`n")
+            return $script:optionsText -match '72%' -and $script:optionsText -match '12%'
+        } 'native readings list displays the current battery readings'
+    } else {
         $script:optionsText = Ui-Text $options.ToInt64()
         $script:settingsRows = [TrafficNative]::ListRows([TrafficNative]::GetDlgItem($options,1004),$ProcessId,4)
-        $script:optionsText += "`n" + (($script:settingsRows | ForEach-Object { $_ -join ' | ' }) -join "`n")
-        return $script:optionsText -match '72%' -and $script:optionsText -match '12%'
-    } 'native readings list displays the current battery readings'
+    }
     Screenshot 'trafficmonitor-plugin-settings.png'
     Press-Button $options 1001
     Wait-Condition { [TrafficNative]::ReadText([TrafficNative]::GetDlgItem($options,1006)) -match 'Refresh requested' } 'native settings handled the refresh button'
@@ -412,7 +420,7 @@ try {
     Press-Button $options 2
     Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'Cancel closes plugin settings'
     $stored = Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json
-    Require ($stored.poll_interval_secs -eq 60) 'Cancel preserves the persisted poll interval'
+    Require ([string]$stored.poll_interval_secs -eq $initialInterval) 'Cancel preserves the persisted poll interval'
 
     $options = Open-Options $manager
     $edit = [TrafficNative]::GetDlgItem($options,1002)
@@ -429,25 +437,35 @@ try {
     Press-Button $manager 2
     Wait-Condition { -not [TrafficNative]::IsWindow($manager) } 'host plugin manager closes before tooltip inspection'
     Trace-Desktop 'after closing plugin manager'
-    Hover-Taskbar
-    Require ($tooltipText -match '12%' -and $tooltipText -match '38%' -and $tooltipText -match '72%') 'real host tooltip obtains all preview battery values from loaded DLL'
+    if ($Mode -eq 'preview') {
+        Hover-Taskbar
+        Require ($tooltipText -match '12%' -and $tooltipText -match '38%' -and $tooltipText -match '72%') 'real host tooltip obtains all preview battery values from loaded DLL'
+    }
     Screenshot 'trafficmonitor-with-batteries.png'
     $taskbar = (Find-Window 'TrafficMonitorTaskbarWindow')[0]
     Screenshot 'taskbar-batteries.png' $taskbar
 
     $manager = Open-Manager $main
     $options = Open-Options $manager
-    Press-Button $options 1003
-    Wait-Condition { [TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 0 } 'native settings handled the preview checkbox click'
-    Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1003)) -eq 0) 'preview mode can be disabled through the native settings control'
-    Press-Button $options 1
-    Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'final settings dialog closes'
-    Wait-Condition { -not (Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json).preview } 'leaving preview mode is persisted'
+    if ($Mode -eq 'preview') {
+        Press-Button $options 1008
+        Wait-Condition { [TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1008)) -eq 1 } 'native settings handled the show-percent checkbox click'
+        Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1008)) -eq 1) 'show-percent can be enabled through the native settings control'
+        Press-Button $options 1
+        Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'final settings dialog closes'
+        Wait-Condition { [int][bool](Get-Content -Raw -LiteralPath $ConfigPath | ConvertFrom-Json).show_percent -eq 1 } 'show-percent setting is persisted'
+    } else {
+        Require ([TrafficNative]::CheckState([TrafficNative]::GetDlgItem($options,1008)) -eq 1) 'show-percent setting survives the host restart'
+        Press-Button $options 2
+        Wait-Condition { -not [TrafficNative]::IsWindow($options) } 'reopened settings dialog closes'
+    }
     Press-Button $manager 2
     Wait-Condition { -not [TrafficNative]::IsWindow($manager) } 'host plugin manager closes'
-    Hover-RealTaskbar
-    Require ($realTooltipText -notmatch 'DEMO|Example wireless|Example game controller') 'actual host stops presenting demo devices when preview is disabled'
-    Screenshot 'trafficmonitor-real-mode.png'
+    if ($Mode -eq 'real') {
+        Hover-RealTaskbar
+        Require ($realTooltipText -notmatch 'DEMO|Example wireless|Example game controller') 'actual host stops presenting demo devices when preview is disabled'
+        Screenshot 'trafficmonitor-real-mode.png'
+    }
     Require ([TrafficNative]::Responsive($main)) 'TrafficMonitor remains responsive after settings and refresh actions'
     $lastWindows = @([TrafficNative]::Windows($ProcessId))
     Require (@($lastWindows | Where-Object { $_.Class -like 'WirelessBatteryRust*' }).Count -eq 0) 'settings actions do not create a competing taskbar overlay'
@@ -457,7 +475,7 @@ try {
     try { Trace-Desktop 'UI acceptance failure' } catch { Write-Warning $_ }
     try { $lastWindows = @([TrafficNative]::Windows($ProcessId)) } catch { Write-Warning $_ }
 } finally {
-    [ordered]@{schema=1;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;process_id=$ProcessId;checks=@($checks);failure=$failure;
+    [ordered]@{schema=1;mode=$Mode;source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;process_id=$ProcessId;checks=@($checks);failure=$failure;
         physical_hardware_tested=$false;taskbar=$taskbar;taskbar_hit_window=$taskbarHitWindow;shell_activation_needed=$shellActivationNeeded;
         tooltip=$tooltipText;real_tooltip=$realTooltipText;preview_tooltip_window=$previewTooltip;real_tooltip_window=$realTooltip;plugin_manager_text=$hostUiText;options_text=$optionsText;plugin_manager_rows=$managerRows;settings_rows=$settingsRows;windows=$lastWindows;desktop_trace=$desktopTrace.ToArray()} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $OutputDir 'host-ui.json') -Encoding UTF8
