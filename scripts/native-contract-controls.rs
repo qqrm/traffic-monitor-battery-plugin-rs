@@ -119,7 +119,7 @@ fn compile(stage: &Path, output: &Path, name: &str) -> Result<PathBuf> {
         .arg(format!("/I{}", stage.join("native").display()))
         .arg(stage.join("native/tests/adapter_contract.cpp"))
         .arg(format!("/Fe:{}", executable.display()))
-        .args(["user32.lib", "comctl32.lib", "gdi32.lib", "kernel32.lib"]);
+        .args(["user32.lib", "comctl32.lib", "gdi32.lib", "msimg32.lib", "kernel32.lib"]);
     let (status, stdout, stderr) = execute(
         &mut command,
         output,
