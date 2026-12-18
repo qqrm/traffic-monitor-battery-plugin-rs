@@ -257,6 +257,10 @@ font_size=10
     $hostExitCode = Invoke-HostAcceptance 'real'
     $persisted = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
     Require ($persisted.poll_interval_secs -eq 45 -and -not $persisted.preview -and $persisted.show_percent) 'user settings and real mode persist after TrafficMonitor exits'
+    # The package consumes the shared evidence names; both runs keep their own copies.
+    foreach ($name in 'trafficmonitor-with-batteries.png','trafficmonitor-plugin-settings.png') {
+        Copy-Item -LiteralPath (Join-Path (Join-Path $OutputDir 'host-preview') $name) -Destination (Join-Path $OutputDir $name)
+    }
 
     # Do not interpret a GUI/MFC dialog result as a console exit convention.
     # Demonstrate the pinned host's own result with the same Exit command, in a
