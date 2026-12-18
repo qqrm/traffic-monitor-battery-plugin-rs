@@ -428,7 +428,7 @@ impl Runtime {
     }
 
     /// Stop the process-lifetime worker so the host can unload/reload the DLL.
-    /// Called from `wb_shutdown`. Blocks until the worker has exited.
+    /// Called from `wb_shutdown` and from `Drop`. Blocks until the worker has exited.
     pub fn shutdown(&self) {
         self.shared.stop.store(true, Ordering::Release);
         let handle = {
@@ -468,6 +468,12 @@ impl Runtime {
                 let _ = thread.join();
             }
         }
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
