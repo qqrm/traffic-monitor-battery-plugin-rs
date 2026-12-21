@@ -1,7 +1,7 @@
 THIRD-PARTY RUST DEPENDENCY LICENSES AND NOTICES
 TrafficMonitor Battery Plugin (Rust)
 
-Cargo.lock SHA-256: f6aec4a64ae30751ea639bb0bf5777ee715d035e912a7b9804420b806634549d
+Cargo.lock SHA-256: 68e366c63ff7b8ce5da097d3b86639d78681613c9ae370c901e95004d31ed6e2
 External registry packages: 75
 License/notice/attribution files: 157
 Distinct verbatim file bodies: 53
@@ -102,13 +102,13 @@ Path in source repository: (root)
     Text SHA-256: 6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb
     Original byte count: 1071
 
-PACKAGE: cc 1.11.2
+PACKAGE: cc 1.14.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 33ef9e3e8154a45c7a95cff4c1299702106ad94062d7bb85fdc5d3a5afd91d45
-Crate release: https://crates.io/crates/cc/1.11.2
+Crate archive SHA-256: e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9
+Crate release: https://crates.io/crates/cc/1.14.0
 Upstream repository: https://github.com/rust-lang/cc-rs
-Packaged source revision: f053f4ca6be6bdf37b7c4ae657981e0ec2fba879
+Packaged source revision: 5935be10609d2bbd2ad19da8d7bea6efffd12e32
 Path in source repository: (root)
   Crate archive file: LICENSE-APACHE
     Text SHA-256: a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2
@@ -189,13 +189,13 @@ Path in source repository: (root)
     Text SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
     Original byte count: 1023
 
-PACKAGE: find-msvc-tools 0.1.15
+PACKAGE: find-msvc-tools 0.1.18
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48
-Crate release: https://crates.io/crates/find-msvc-tools/0.1.15
+Crate archive SHA-256: 4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1
+Crate release: https://crates.io/crates/find-msvc-tools/0.1.18
 Upstream repository: https://github.com/rust-lang/cc-rs
-Packaged source revision: ffbb10da608f715ed69a4561c4cbdca7c6fbbba6
+Packaged source revision: 5935be10609d2bbd2ad19da8d7bea6efffd12e32
 Path in source repository: find-msvc-tools
   Crate archive file: LICENSE-APACHE
     Text SHA-256: a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2
@@ -2443,9 +2443,9 @@ at your option.
 TEXT SHA-256: 378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397
 Original byte count: 1057
 Supplied by:
-  cc 1.11.2 :: crate archive/LICENSE-MIT
+  cc 1.14.0 :: crate archive/LICENSE-MIT
   cfg-if 1.0.5 :: crate archive/LICENSE-MIT
-  find-msvc-tools 0.1.15 :: crate archive/LICENSE-MIT
+  find-msvc-tools 0.1.18 :: crate archive/LICENSE-MIT
   wait-timeout 0.2.1 :: crate archive/LICENSE-MIT
 ----- BEGIN ORIGINAL FILE -----
 Copyright (c) 2014 Alex Crichton
@@ -3741,12 +3741,12 @@ Original byte count: 10847
 Supplied by:
   autocfg 1.5.1 :: crate archive/LICENSE-APACHE
   bitflags 2.13.2 :: crate archive/LICENSE-APACHE
-  cc 1.11.2 :: crate archive/LICENSE-APACHE
+  cc 1.14.0 :: crate archive/LICENSE-APACHE
   cfg-if 1.0.5 :: crate archive/LICENSE-APACHE
   equivalent 1.0.3 :: crate archive/LICENSE-APACHE
   errno 0.3.15 :: crate archive/LICENSE-APACHE
   fastrand 2.5.0 :: crate archive/LICENSE-APACHE
-  find-msvc-tools 0.1.15 :: crate archive/LICENSE-APACHE
+  find-msvc-tools 0.1.18 :: crate archive/LICENSE-APACHE
   fnv 1.0.7 :: crate archive/LICENSE-APACHE
   hashbrown 0.17.1 :: crate archive/LICENSE-APACHE
   indexmap 2.14.2 :: crate archive/LICENSE-APACHE
