@@ -56,12 +56,12 @@ fn precise(ctx: &mut PollContext<'_>) -> (usize, usize) {
         } else {
             controller
                 .DisplayName()
-                .map(|s| s.to_string())
+                .map(|s| s.to_string_lossy())
                 .unwrap_or_else(|_| "Xbox controller".into())
         };
         let identity = controller
             .NonRoamableId()
-            .map(|s| s.to_string())
+            .map(|s| s.to_string_lossy())
             .unwrap_or_else(|_| format!("{pid:04X}:{index}"));
         let mut s = DeviceStatus::new(format!("xbox:{identity}"), name, DeviceKind::Gamepad);
         s.via = "Xbox Wireless / Bluetooth".into();

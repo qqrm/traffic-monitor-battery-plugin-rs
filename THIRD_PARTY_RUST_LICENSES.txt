@@ -1,9 +1,9 @@
 THIRD-PARTY RUST DEPENDENCY LICENSES AND NOTICES
 TrafficMonitor Battery Plugin (Rust)
 
-Cargo.lock SHA-256: 68e366c63ff7b8ce5da097d3b86639d78681613c9ae370c901e95004d31ed6e2
-External registry packages: 75
-License/notice/attribution files: 157
+Cargo.lock SHA-256: 01688e53ed141ec749ed13bb1ff793c7678595f2e7f86fde05b26985f3d344fa
+External registry packages: 78
+License/notice/attribution files: 163
 Distinct verbatim file bodies: 53
 
 SCOPE AND PROVENANCE
@@ -924,13 +924,13 @@ Path in source repository: crates/wasip2
     URL: https://github.com/bytecodealliance/wasi-rs/blob/3da562c06214feafc14d37bf290671636caa6718/LICENSE-MIT
     Git blob SHA-1: 31aa79387f27e730e33d871925e152e35e428031
 
-PACKAGE: windows 0.62.2
+PACKAGE: windows 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580
-Crate release: https://crates.io/crates/windows/0.62.2
+Crate archive SHA-256: fa86febe1d5f623619e56067e9c6f84c368cf94f9f36df738875a0dc5affd752
+Crate release: https://crates.io/crates/windows/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/windows
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
@@ -939,13 +939,13 @@ Path in source repository: crates/libs/windows
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-collections 0.3.2
+PACKAGE: windows-collections 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610
-Crate release: https://crates.io/crates/windows-collections/0.3.2
+Crate archive SHA-256: c988c3f56b2a0cf740d2837950f25c43539ea6c004a5244085ce6749e1c61f29
+Crate release: https://crates.io/crates/windows-collections/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/collections
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
@@ -954,13 +954,13 @@ Path in source repository: crates/libs/collections
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-core 0.62.2
+PACKAGE: windows-core 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb
-Crate release: https://crates.io/crates/windows-core/0.62.2
+Crate archive SHA-256: 27abecb0bac0f1602c4e0d0c885aca58e9a2a25d852135b96e4d0f9daf989aac
+Crate release: https://crates.io/crates/windows-core/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/core
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
@@ -969,13 +969,13 @@ Path in source repository: crates/libs/core
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-future 0.3.2
+PACKAGE: windows-future 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb
-Crate release: https://crates.io/crates/windows-future/0.3.2
+Crate archive SHA-256: 6c1de418ec955682054a08c9a2925719c76af9408397fd89fc7c2418bd3b2551
+Crate release: https://crates.io/crates/windows-future/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/future
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
@@ -984,13 +984,13 @@ Path in source repository: crates/libs/future
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-implement 0.60.2
+PACKAGE: windows-implement 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf
-Crate release: https://crates.io/crates/windows-implement/0.60.2
+Crate archive SHA-256: 33a7f9008fbe08b219a4d9b2db1ceff71b9ed7f0e02472a3bf2046a2b258f933
+Crate release: https://crates.io/crates/windows-implement/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/implement
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
@@ -999,14 +999,29 @@ Path in source repository: crates/libs/implement
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-interface 0.59.3
+PACKAGE: windows-interface 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358
-Crate release: https://crates.io/crates/windows-interface/0.59.3
+Crate archive SHA-256: 67d1b654cf5aa8120c8c796fe6c88f0e0407512c341e83ea7bb65b933b596474
+Crate release: https://crates.io/crates/windows-interface/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/interface
+  Crate archive file: license-apache-2.0
+    Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
+    Original byte count: 11351
+  Crate archive file: license-mit
+    Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+    Original byte count: 1141
+
+PACKAGE: windows-link 0.101.0
+Declared license: MIT OR Apache-2.0
+Registry source: registry+https://github.com/rust-lang/crates.io-index
+Crate archive SHA-256: f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4
+Crate release: https://crates.io/crates/windows-link/0.101.0
+Upstream repository: https://github.com/microsoft/windows-rs
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
+Path in source repository: crates/libs/link
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
     Original byte count: 11351
@@ -1029,13 +1044,13 @@ Path in source repository: crates/libs/link
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-numerics 0.3.1
+PACKAGE: windows-numerics 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26
-Crate release: https://crates.io/crates/windows-numerics/0.3.1
+Crate archive SHA-256: 5d54e417b9761be91da0ab663a5e393e9e54820e55fa9a1d902b978bda3a71ba
+Crate release: https://crates.io/crates/windows-numerics/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/numerics
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
@@ -1044,13 +1059,28 @@ Path in source repository: crates/libs/numerics
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-result 0.4.1
+PACKAGE: windows-reference 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5
-Crate release: https://crates.io/crates/windows-result/0.4.1
+Crate archive SHA-256: f0a017bb8eab108f37103deaa4eaad24ce324c30c6f72628a59250be24c87466
+Crate release: https://crates.io/crates/windows-reference/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
+Path in source repository: crates/libs/reference
+  Crate archive file: license-apache-2.0
+    Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
+    Original byte count: 11351
+  Crate archive file: license-mit
+    Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+    Original byte count: 1141
+
+PACKAGE: windows-result 0.101.0
+Declared license: MIT OR Apache-2.0
+Registry source: registry+https://github.com/rust-lang/crates.io-index
+Crate archive SHA-256: a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7
+Crate release: https://crates.io/crates/windows-result/0.101.0
+Upstream repository: https://github.com/microsoft/windows-rs
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/result
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
@@ -1059,13 +1089,13 @@ Path in source repository: crates/libs/result
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-strings 0.5.1
+PACKAGE: windows-strings 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091
-Crate release: https://crates.io/crates/windows-strings/0.5.1
+Crate archive SHA-256: 3301e29c2a308301e0e84fe4242684b1310864f3e15aba65b4ae41f1a44f7f95
+Crate release: https://crates.io/crates/windows-strings/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: 32c3144490c016fe496a0aed769bce60987a2e9d
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/strings
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
@@ -1089,14 +1119,29 @@ Path in source repository: crates/libs/sys
     Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
     Original byte count: 1141
 
-PACKAGE: windows-threading 0.2.1
+PACKAGE: windows-threading 0.101.0
 Declared license: MIT OR Apache-2.0
 Registry source: registry+https://github.com/rust-lang/crates.io-index
-Crate archive SHA-256: 3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37
-Crate release: https://crates.io/crates/windows-threading/0.2.1
+Crate archive SHA-256: 4e1e41d72a0564ebe2cbb9487ed918acfc71d541683b84816a424dc3c7939592
+Crate release: https://crates.io/crates/windows-threading/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
-Packaged source revision: d468916ac27a36fb8a12bafc1bf5c0ec2fe92238
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/threading
+  Crate archive file: license-apache-2.0
+    Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
+    Original byte count: 11351
+  Crate archive file: license-mit
+    Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+    Original byte count: 1141
+
+PACKAGE: windows-time 0.101.0
+Declared license: MIT OR Apache-2.0
+Registry source: registry+https://github.com/rust-lang/crates.io-index
+Crate archive SHA-256: 186ef23b1710095987bf5281bd19e3669934d4353946f24cbdcfd0ed4f2deff6
+Crate release: https://crates.io/crates/windows-time/0.101.0
+Upstream repository: https://github.com/microsoft/windows-rs
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
+Path in source repository: crates/libs/time
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
     Original byte count: 11351
@@ -4208,18 +4253,21 @@ SOFTWARE.
 TEXT SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
 Original byte count: 11351
 Supplied by:
-  windows 0.62.2 :: crate archive/license-apache-2.0
-  windows-collections 0.3.2 :: crate archive/license-apache-2.0
-  windows-core 0.62.2 :: crate archive/license-apache-2.0
-  windows-future 0.3.2 :: crate archive/license-apache-2.0
-  windows-implement 0.60.2 :: crate archive/license-apache-2.0
-  windows-interface 0.59.3 :: crate archive/license-apache-2.0
+  windows 0.101.0 :: crate archive/license-apache-2.0
+  windows-collections 0.101.0 :: crate archive/license-apache-2.0
+  windows-core 0.101.0 :: crate archive/license-apache-2.0
+  windows-future 0.101.0 :: crate archive/license-apache-2.0
+  windows-implement 0.101.0 :: crate archive/license-apache-2.0
+  windows-interface 0.101.0 :: crate archive/license-apache-2.0
+  windows-link 0.101.0 :: crate archive/license-apache-2.0
   windows-link 0.2.1 :: crate archive/license-apache-2.0
-  windows-numerics 0.3.1 :: crate archive/license-apache-2.0
-  windows-result 0.4.1 :: crate archive/license-apache-2.0
-  windows-strings 0.5.1 :: crate archive/license-apache-2.0
+  windows-numerics 0.101.0 :: crate archive/license-apache-2.0
+  windows-reference 0.101.0 :: crate archive/license-apache-2.0
+  windows-result 0.101.0 :: crate archive/license-apache-2.0
+  windows-strings 0.101.0 :: crate archive/license-apache-2.0
   windows-sys 0.61.2 :: crate archive/license-apache-2.0
-  windows-threading 0.2.1 :: crate archive/license-apache-2.0
+  windows-threading 0.101.0 :: crate archive/license-apache-2.0
+  windows-time 0.101.0 :: crate archive/license-apache-2.0
 ----- BEGIN ORIGINAL FILE -----
                                  Apache License
                            Version 2.0, January 2004
@@ -4427,18 +4475,21 @@ Supplied by:
 TEXT SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
 Original byte count: 1141
 Supplied by:
-  windows 0.62.2 :: crate archive/license-mit
-  windows-collections 0.3.2 :: crate archive/license-mit
-  windows-core 0.62.2 :: crate archive/license-mit
-  windows-future 0.3.2 :: crate archive/license-mit
-  windows-implement 0.60.2 :: crate archive/license-mit
-  windows-interface 0.59.3 :: crate archive/license-mit
+  windows 0.101.0 :: crate archive/license-mit
+  windows-collections 0.101.0 :: crate archive/license-mit
+  windows-core 0.101.0 :: crate archive/license-mit
+  windows-future 0.101.0 :: crate archive/license-mit
+  windows-implement 0.101.0 :: crate archive/license-mit
+  windows-interface 0.101.0 :: crate archive/license-mit
+  windows-link 0.101.0 :: crate archive/license-mit
   windows-link 0.2.1 :: crate archive/license-mit
-  windows-numerics 0.3.1 :: crate archive/license-mit
-  windows-result 0.4.1 :: crate archive/license-mit
-  windows-strings 0.5.1 :: crate archive/license-mit
+  windows-numerics 0.101.0 :: crate archive/license-mit
+  windows-reference 0.101.0 :: crate archive/license-mit
+  windows-result 0.101.0 :: crate archive/license-mit
+  windows-strings 0.101.0 :: crate archive/license-mit
   windows-sys 0.61.2 :: crate archive/license-mit
-  windows-threading 0.2.1 :: crate archive/license-mit
+  windows-threading 0.101.0 :: crate archive/license-mit
+  windows-time 0.101.0 :: crate archive/license-mit
 ----- BEGIN ORIGINAL FILE -----
     MIT License
 
