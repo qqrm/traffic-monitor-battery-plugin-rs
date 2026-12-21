@@ -1,9 +1,9 @@
 THIRD-PARTY RUST DEPENDENCY LICENSES AND NOTICES
 TrafficMonitor Battery Plugin (Rust)
 
-Cargo.lock SHA-256: 01688e53ed141ec749ed13bb1ff793c7678595f2e7f86fde05b26985f3d344fa
-External registry packages: 78
-License/notice/attribution files: 163
+Cargo.lock SHA-256: a7fe99adb0ad2b6fe764ea2a4e1613aecdb538fef46282fbd2a9ab3e37b8144f
+External registry packages: 79
+License/notice/attribution files: 165
 Distinct verbatim file bodies: 53
 
 SCOPE AND PROVENANCE
@@ -1097,6 +1097,21 @@ Crate release: https://crates.io/crates/windows-strings/0.101.0
 Upstream repository: https://github.com/microsoft/windows-rs
 Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
 Path in source repository: crates/libs/strings
+  Crate archive file: license-apache-2.0
+    Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
+    Original byte count: 11351
+  Crate archive file: license-mit
+    Text SHA-256: c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383
+    Original byte count: 1141
+
+PACKAGE: windows-sys 0.101.0
+Declared license: MIT OR Apache-2.0
+Registry source: registry+https://github.com/rust-lang/crates.io-index
+Crate archive SHA-256: eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c
+Crate release: https://crates.io/crates/windows-sys/0.101.0
+Upstream repository: https://github.com/microsoft/windows-rs
+Packaged source revision: ac9f713f12ba61f08ad93636c7b5d602988b8320
+Path in source repository: crates/libs/sys
   Crate archive file: license-apache-2.0
     Text SHA-256: c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b
     Original byte count: 11351
@@ -4265,6 +4280,7 @@ Supplied by:
   windows-reference 0.101.0 :: crate archive/license-apache-2.0
   windows-result 0.101.0 :: crate archive/license-apache-2.0
   windows-strings 0.101.0 :: crate archive/license-apache-2.0
+  windows-sys 0.101.0 :: crate archive/license-apache-2.0
   windows-sys 0.61.2 :: crate archive/license-apache-2.0
   windows-threading 0.101.0 :: crate archive/license-apache-2.0
   windows-time 0.101.0 :: crate archive/license-apache-2.0
@@ -4487,6 +4503,7 @@ Supplied by:
   windows-reference 0.101.0 :: crate archive/license-mit
   windows-result 0.101.0 :: crate archive/license-mit
   windows-strings 0.101.0 :: crate archive/license-mit
+  windows-sys 0.101.0 :: crate archive/license-mit
   windows-sys 0.61.2 :: crate archive/license-mit
   windows-threading 0.101.0 :: crate archive/license-mit
   windows-time 0.101.0 :: crate archive/license-mit
