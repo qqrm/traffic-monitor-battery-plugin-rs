@@ -14,6 +14,11 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
+    # codeql-action init and analyze must always run at the same version.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:
