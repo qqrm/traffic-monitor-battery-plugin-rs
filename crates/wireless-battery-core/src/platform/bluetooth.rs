@@ -375,7 +375,7 @@ pub fn poll_generic_hid(ctx: &mut PollContext<'_>) {
             }
             for v in values.iter().take(usize::from(count)) {
                 let usage = unsafe {
-                    if v.IsRange {
+                    if v.IsRange != 0 {
                         v.Anonymous.Range.UsageMin
                     } else {
                         v.Anonymous.NotRange.Usage
@@ -394,7 +394,7 @@ pub fn poll_generic_hid(ctx: &mut PollContext<'_>) {
                         HidD_GetInputReport(handle.0, bytes.as_mut_ptr().cast(), length as u32)
                     }
                 };
-                if !ok {
+                if ok == 0 {
                     continue;
                 }
                 let mut value = 0;

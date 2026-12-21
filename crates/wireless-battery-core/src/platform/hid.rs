@@ -58,7 +58,7 @@ pub(super) struct Preparsed(pub PHIDP_PREPARSED_DATA);
 impl Preparsed {
     pub fn new(handle: HANDLE) -> io::Result<Self> {
         let mut pp = 0;
-        if unsafe { HidD_GetPreparsedData(handle, &mut pp) } {
+        if unsafe { HidD_GetPreparsedData(handle, &mut pp) } != 0 {
             Ok(Self(pp))
         } else {
             Err(io::Error::last_os_error())
@@ -148,7 +148,7 @@ impl HidBackend for WindowsHid {
                     Size: size_of::<HIDD_ATTRIBUTES>() as u32,
                     ..Default::default()
                 };
-                if !HidD_GetAttributes(handle.0, &mut attr) {
+                if HidD_GetAttributes(handle.0, &mut attr) == 0 {
                     continue;
                 }
                 let Ok(caps) = Preparsed::new(handle.0).and_then(|p| p.caps()) else {
@@ -283,7 +283,8 @@ impl WindowsDevice {
             }
             if let Some(data) = output {
                 // Validate/pad before arming a read in set_output_and_read.
-                if !HidD_SetOutputReport(self.handle.0, data.as_ptr().cast(), data.len() as u32) {
+                if HidD_SetOutputReport(self.handle.0, data.as_ptr().cast(), data.len() as u32) == 0
+                {
                     let error = io::Error::last_os_error();
                     CancelIoEx(self.handle.0, &ov);
                     let mut count = 0;
@@ -343,7 +344,8 @@ impl HidIo for WindowsDevice {
     }
     fn set_feature(&mut self, data: &[u8]) -> io::Result<()> {
         let bytes = padded(data, self.collection.feature_len)?;
-        if unsafe { HidD_SetFeature(self.handle.0, bytes.as_ptr().cast(), bytes.len() as u32) } {
+        if unsafe { HidD_SetFeature(self.handle.0, bytes.as_ptr().cast(), bytes.len() as u32) } != 0
+        {
             Ok(())
         } else {
             Err(io::Error::last_os_error())
@@ -352,6 +354,7 @@ impl HidIo for WindowsDevice {
     fn get_feature(&mut self, id: u8) -> io::Result<Vec<u8>> {
         let mut bytes = padded(&[id], self.collection.feature_len)?;
         if unsafe { HidD_GetFeature(self.handle.0, bytes.as_mut_ptr().cast(), bytes.len() as u32) }
+            != 0
         {
             Ok(bytes)
         } else {
@@ -362,7 +365,8 @@ impl HidIo for WindowsDevice {
         let mut bytes = padded(&[id], self.collection.in_len)?;
         if unsafe {
             HidD_GetInputReport(self.handle.0, bytes.as_mut_ptr().cast(), bytes.len() as u32)
-        } {
+        } != 0
+        {
             Ok(bytes)
         } else {
             Err(io::Error::last_os_error())
